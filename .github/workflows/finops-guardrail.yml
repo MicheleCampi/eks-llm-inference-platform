@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "jobs to run, comma-separated: 1 = nopolicy, guardrail, guardrail, nopolicy; 2 = the reverse; 3 and 4 = experiments/capacity-knee (nopolicy, m1-m4 up or down, nopolicy); 5 and 6 = its amendment 1 (fixed SLO, m4 m6 m8 m12). A job stopped by the runner check is run again alone"
+        description: "jobs to run, comma-separated: 1 = nopolicy, guardrail, guardrail, nopolicy; 2 = the reverse; 3 and 4 = experiments/capacity-knee (nopolicy, m1-m4 up or down, nopolicy); 5 and 6 = its amendment 1 (fixed SLO, m4 m6 m8 m12); 7 and 8 = its amendment 2 (fixed SLO, 1 replica against 2). A job stopped by the runner check is run again alone"
         default: "1,2"
 
 permissions:
@@ -70,6 +70,13 @@ jobs:
         run: |
           bash experiments/finops-guardrail/run.sh arm nopolicy nopolicy-1
           bash experiments/finops-guardrail/run.sh arm guardrail guardrail-1
+          # capacity-knee amendment 2: an arm on 1 replica, then back to 2
+          REPLICAS=1 bash experiments/finops-guardrail/run.sh arm nopolicy r1-nopolicy-1
+          n=$(kubectl -n bench get pods -l app=model --no-headers | wc -l)
+          python3 -c "import json; m=json.load(open('experiments/finops-guardrail/results/r1-nopolicy-1.meta.json')); assert m['replicas'] == 1, m"
+          [ "$n" = 1 ] || { echo "::error::$n model pods on a 1-replica arm"; exit 1; }
+          REPLICAS=2 bash experiments/finops-guardrail/run.sh arm nopolicy r2-nopolicy-1
+          [ "$(kubectl -n bench get pods -l app=model --no-headers | wc -l)" = 2 ] || { echo "::error::not back to 2 model pods"; exit 1; }
       - name: Report (mechanics; the simulator's numbers mean nothing)
         if: always()
         run: bash experiments/finops-guardrail/run.sh report | tee -a "$GITHUB_STEP_SUMMARY"
@@ -118,7 +125,9 @@ jobs:
           import json, os
           order = {"1": "nopolicy guardrail guardrail nopolicy", "2": "guardrail nopolicy nopolicy guardrail",
                    "3": "nopolicy m1 m2 m3 m4 nopolicy", "4": "nopolicy m4 m3 m2 m1 nopolicy",
-                   "5": "nopolicy m4 m6 m8 m12 nopolicy", "6": "nopolicy m12 m8 m6 m4 nopolicy"}
+                   "5": "nopolicy m4 m6 m8 m12 nopolicy", "6": "nopolicy m12 m8 m6 m4 nopolicy",
+                   "7": "r2/nopolicy r1/nopolicy r1/m4 r1/m8 r1/nopolicy r2/nopolicy",
+                   "8": "r1/nopolicy r2/nopolicy r1/m8 r1/m4 r2/nopolicy r1/nopolicy"}
           want = [j.strip() for j in os.environ["JOBS"].split(",") if j.strip()]
           assert want and all(j in order for j in want), f"unknown job in {want}"
           print("include=" + json.dumps([{"job": j, "arms": order[j]} for j in want]))
@@ -146,7 +155,7 @@ jobs:
           grep -q -w avx512f /proc/cpuinfo || { echo "::error::runner without AVX-512; re-run this job"; exit 1; }
           if grep -q GenuineIntel /proc/cpuinfo && ! grep -q -w amx_tile /proc/cpuinfo; then echo "::error::Intel runner without AMX; re-run this job"; exit 1; fi
           # experiments/capacity-knee amendment 1: the fixed SLO was measured on this CPU
-          if [[ "$JOB" == 5 || "$JOB" == 6 ]] && ! grep -q 'Xeon(R) 6975P-C' /proc/cpuinfo; then echo "::error::jobs 5 and 6 need Intel Xeon 6975P-C (fixed SLO); re-run this job"; exit 1; fi
+          if [[ "$JOB" =~ ^[5-8]$ ]] && ! grep -q 'Xeon(R) 6975P-C' /proc/cpuinfo; then echo "::error::jobs 5 to 8 need Intel Xeon 6975P-C (fixed SLO); re-run this job"; exit 1; fi
 
       - name: Install pinned tools (helm from inference-platform-ci; kind by SHA-256)
         run: |
@@ -194,8 +203,8 @@ jobs:
 
       - name: Calibration (step 7 code and rules)
         env:
-          # experiments/capacity-knee amendment 1: jobs 5 and 6 fix T, P and C
-          FIXED_SLO: ${{ (matrix.job == '5' || matrix.job == '6') && '0.9 0.13 1.0' || '' }}
+          # experiments/capacity-knee amendments 1 and 2: jobs 5 to 8 fix T, P and C
+          FIXED_SLO: ${{ contains(fromJSON('["5","6","7","8"]'), matrix.job) && '0.9 0.13 1.0' || '' }}
         run: bash experiments/finops-guardrail/run.sh calibrate
 
       - name: Arms in this job's order
@@ -204,13 +213,16 @@ jobs:
           ARMS: ${{ matrix.arms }}
         run: |
           declare -A n=()
-          for a in $ARMS; do
-            n[$a]=$((${n[$a]:-0} + 1))
+          for spec in $ARMS; do
+            # rN/ARM = ARM on N model replicas (capacity-knee amendment 2); default 2
+            r=2; a=$spec; p=
+            if [[ $spec =~ ^r([0-9])/(.+)$ ]]; then r=${BASH_REMATCH[1]}; a=${BASH_REMATCH[2]}; p="r$r-"; fi
+            n[$p$a]=$((${n[$p$a]:-0} + 1))
             # mN = the guardrail at maxConcurrency N per replica (experiments/capacity-knee)
             if [[ $a =~ ^m([0-9]+)$ ]]; then
-              MAX_CONC=${BASH_REMATCH[1]} bash experiments/finops-guardrail/run.sh arm guardrail "$a-$JOB-${n[$a]}"
+              REPLICAS=$r MAX_CONC=${BASH_REMATCH[1]} bash experiments/finops-guardrail/run.sh arm guardrail "$p$a-$JOB-${n[$p$a]}"
             else
-              bash experiments/finops-guardrail/run.sh arm "$a" "$a-$JOB-${n[$a]}"
+              REPLICAS=$r bash experiments/finops-guardrail/run.sh arm "$a" "$p$a-$JOB-${n[$p$a]}"
             fi
           done
 
@@ -218,6 +230,7 @@ jobs:
         if: always()
         env:
           KNEE: ${{ contains(fromJSON('["3","4","5","6"]'), matrix.job) && '1' || '' }}
+          CONTENTION: ${{ contains(fromJSON('["7","8"]'), matrix.job) && '1' || '' }}
         run: |
           bash experiments/finops-guardrail/run.sh report || true
           cat experiments/finops-guardrail/results/report.md >> "$GITHUB_STEP_SUMMARY" || true
