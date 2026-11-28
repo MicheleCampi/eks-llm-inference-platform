@@ -35,7 +35,8 @@ No new component of our own:
 - **HPA behaviour:**
   - scale-up stabilization 0 s;
   - scale-down stabilization 300 s (the Kubernetes default);
-  - KEDA polling interval 15 s.
+  - the HPA's default 15 s sync. KEDA's `pollingInterval` matters only for
+    scaling from zero, so it is not set (the smoke run warned about it).
 - **The target is the vLLM StatefulSet of steps 6 to 9.** Each replica has
   its own 2 cores, and the llm-d-router v1.0.0 InferencePool picks up a pod
   when it is Ready. The router runs with flow control off (the `nopolicy`

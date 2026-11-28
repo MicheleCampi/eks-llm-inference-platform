@@ -16,7 +16,6 @@ spec:
     name: model
   minReplicaCount: 1
   maxReplicaCount: 2
-  pollingInterval: 15
   advanced:
     horizontalPodAutoscalerConfig:
       behavior:
