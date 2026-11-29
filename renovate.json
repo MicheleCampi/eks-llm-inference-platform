@@ -86,6 +86,18 @@
     },
     {
       "customType": "regex",
+      "description": "Helm chart karpenter (OCI, ECR Public): pinned again in ci/versions.env next to its SHA-256 (same PR as its Argo CD Application)",
+      "managerFilePatterns": [
+        "/^ci/versions\\.env$/"
+      ],
+      "matchStrings": [
+        "KARPENTER_CHART_VERSION=(?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "public.ecr.aws/karpenter/karpenter"
+    },
+    {
+      "customType": "regex",
       "description": "Argo CD release: CRD URLs in ci/versions.env (the install manifest is vendored by hand, SHA-256 checked)",
       "managerFilePatterns": [
         "/^ci/versions\\.env$/"
@@ -176,8 +188,10 @@
         "public.ecr.aws/karpenter/karpenter"
       ],
       "prBodyNotes": [
-        "Re-vendor `ci/karpenter/cloudformation-<version>.yaml` and its SHA-256 in `ci/validate.sh`, then `python3 -I ci/karpenter/extract.py ... --check`."
-      ]
+        "Re-vendor `ci/karpenter/cloudformation-<version>.yaml` and its SHA-256 in `ci/validate.sh`, then `python3 -I ci/karpenter/extract.py ... --check`.",
+        "Update `KARPENTER_CHART_SHA256` in `ci/versions.env` (`helm pull oci://public.ecr.aws/karpenter/karpenter --version <version>` then `sha256sum`); `validate` prints the SHA-256 it got when it does not match."
+      ],
+      "groupName": "karpenter"
     },
     {
       "description": "Argo CD: re-vendor the install manifest and read the upgrade notes",

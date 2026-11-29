@@ -26,16 +26,29 @@ same pin-eso-chart   "$(yq '.spec.source.targetRevision' gitops/apps/external-se
 same pin-alloy-chart "$(yq '.spec.source.targetRevision' gitops/apps/alloy.yaml)" "$ALLOY_CHART_VERSION"
 same pin-ksm-chart "$(yq '.spec.source.targetRevision' gitops/apps/kube-state-metrics.yaml)" "$KSM_CHART_VERSION"
 same pin-kyverno-chart "$(yq '.spec.source.targetRevision' gitops/apps/kyverno.yaml)" "$KYVERNO_CHART_VERSION"
+same pin-karpenter-chart "$(yq '.spec.source.targetRevision' gitops/apps/karpenter.yaml)" "$KARPENTER_CHART_VERSION"
 
 echo "== charts and CRDs at the pinned SHA-256"
 pull() { # name repo version sha256
   helm pull "$1" --repo "$2" --version "$3" -d "$W" >/dev/null &&
   { [ "$(sha256sum "$W/$1-$3.tgz" | cut -d' ' -f1)" = "$4" ] || { echo "sha256 mismatch: $1-$3"; return 1; }; }
 }
+# OCI charts (Karpenter, ECR Public): the verified .tgz is kept in CHART_CACHE
+# (the Actions cache in ci.yml), so a 429 from the registry does not fail CI.
+CHART_CACHE=${CHART_CACHE:-$HOME/.cache/ci-charts}
+pull_oci() { # name oci-ref version sha256
+  local f="$CHART_CACHE/$1-$3.tgz" got
+  if [ -f "$f" ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$4" ]; then cp "$f" "$W/"; return 0; fi
+  helm pull "$2" --version "$3" -d "$W" >/dev/null || return 1
+  got=$(sha256sum "$W/$1-$3.tgz" | cut -d' ' -f1)
+  [ "$got" = "$4" ] || { echo "sha256 mismatch: $1-$3 is $got"; return 1; }
+  mkdir -p "$CHART_CACHE" && cp "$W/$1-$3.tgz" "$f"
+}
 check chart-eso   retry pull external-secrets https://charts.external-secrets.io "$ESO_CHART_VERSION" "$ESO_CHART_SHA256"
 check chart-alloy retry pull alloy https://grafana.github.io/helm-charts "$ALLOY_CHART_VERSION" "$ALLOY_CHART_SHA256"
 check chart-ksm retry pull kube-state-metrics https://prometheus-community.github.io/helm-charts "$KSM_CHART_VERSION" "$KSM_CHART_SHA256"
 check chart-kyverno retry pull kyverno https://kyverno.github.io/kyverno/ "$KYVERNO_CHART_VERSION" "$KYVERNO_CHART_SHA256"
+check chart-karpenter retry pull_oci karpenter oci://public.ecr.aws/karpenter/karpenter "$KARPENTER_CHART_VERSION" "$KARPENTER_CHART_SHA256"
 check kyverno-cli retry sh -c "curl -fsSL '$KYVERNO_CLI_URL' -o '$W/kyv.tgz' && echo '$KYVERNO_CLI_SHA256  $W/kyv.tgz' | sha256sum -c - && tar xzf '$W/kyv.tgz' -C '$W' kyverno"
 check crd-argocd-app retry sh -c "curl -fsSL '$ARGOCD_APP_CRD_URL' -o '$W/argo-raw.yaml' && echo '$ARGOCD_APP_CRD_SHA256  $W/argo-raw.yaml' | sha256sum -c -"
 check crd-argocd-project retry sh -c "curl -fsSL '$ARGOCD_PROJECT_CRD_URL' -o '$W/argo-proj-raw.yaml' && echo '$ARGOCD_PROJECT_CRD_SHA256  $W/argo-proj-raw.yaml' | sha256sum -c -"
@@ -78,8 +91,8 @@ same eso-sa-matches-pod-identity \
 same secret-name-matches-terraform \
   "$(yq 'select(.kind=="ExternalSecret") | .spec.data[].remoteRef.key' gitops/monitoring/grafana-secret.yaml | sort -u)" \
   "$(sed -n -E 's/^  default += "(.*)"$/\1/p' variables.tf | sed -n 2p)/grafana-cloud-remote-write"
-KV=$(yq '.spec.source.targetRevision' gitops/apps/karpenter.yaml)
-check karpenter-render retry sh -c "helm template karpenter oci://public.ecr.aws/karpenter/karpenter --version '$KV' -n kube-system --set settings.clusterName=x --include-crds > '$W/karpenter-render.yaml' 2>/dev/null"
+KARP_TGZ="$W/karpenter-$KARPENTER_CHART_VERSION.tgz"
+check karpenter-render sh -c "helm template karpenter '$KARP_TGZ' -n kube-system --set settings.clusterName=x --include-crds > '$W/karpenter-render.yaml' 2>/dev/null"
 same karpenter-metrics-port \
   "$(yq 'select(.kind=="Service" and .metadata.name=="karpenter") | .spec.ports[].name' "$W/karpenter-render.yaml")" http-metrics
 
@@ -179,7 +192,7 @@ mkdir -p "$W/charts" "$W/neg-chart"
 yq '.spec.source.helm.valuesObject' gitops/apps/kyverno.yaml > "$W/kyv-values.yaml"
 yq '.spec.source.helm.valuesObject' gitops/apps/karpenter.yaml > "$W/karp-values.yaml"
 helm template kyverno "$W/kyverno-$KYVERNO_CHART_VERSION.tgz" -n kyverno --skip-tests -f "$W/kyv-values.yaml" > "$W/charts/kyverno.yaml"
-check karpenter-deployed-render retry sh -c "helm template karpenter oci://public.ecr.aws/karpenter/karpenter --version '$KV' -n kube-system -f '$W/karp-values.yaml' > '$W/charts/karpenter.yaml' 2>/dev/null"
+check karpenter-deployed-render sh -c "helm template karpenter '$KARP_TGZ' -n kube-system -f '$W/karp-values.yaml' > '$W/charts/karpenter.yaml' 2>/dev/null"
 cp "$W/eso-deployed.yaml" "$W/charts/eso.yaml"; cp "$W/alloy-render.yaml" "$W/charts/alloy.yaml"; cp "$W/ksm-render.yaml" "$W/charts/ksm.yaml"; cp "$W/op-deployed.yaml" "$W/charts/operator.yaml"
 TRIVY_CH=("${CI_BIN:-$PWD/.ci-bin}/trivy" config -q --cache-dir "$W/trivy-cache" --skip-check-update --severity HIGH,CRITICAL --exit-code 1 --ignorefile ci/trivyignore-charts.yaml)
 check argocd-upstream-sha sh -c "echo '$ARGOCD_INSTALL_SHA256  gitops/argocd/upstream/install-v3.6.2.yaml' | sha256sum -c -"

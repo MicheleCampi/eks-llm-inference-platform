@@ -169,3 +169,92 @@ Hypotheses, each to hold in both jobs:
 Limits: one model, one CPU type, no GPU. This does not separate CPU
 contention from a prefix-cache split between replicas; if H5 holds, the
 next arm pins the router and the load generator away from the engines.
+
+## Amendment 3 (2026-11-29, after D-0184, before any run of jobs 9 and 10)
+
+Amendment 2 (`docs/evidence/replica-contention-2026-11-29.md`, D-0184)
+showed that one replica was not saturated at 1.5 req/s. It served 1796-1801
+of 1804 requests within the SLO, so its capacity is at least 1.5 req/s.
+D-0181's capacity was read on two contended replicas. This amendment
+measures one replica's capacity and knee with a load ladder (ROADMAP
+step 6c).
+
+**Set-up:** amendment 2's, on one replica only: T = 0.9 s, P = 0.13 s,
+Intel Xeon 6975P-C. The engine is pinned to cores 0-1 by vLLM's own
+binding, and cores 2-3 are left to Envoy, the EPP, the load generator
+and kind.
+- **Reserved cores (not the standard yet):** the Kubernetes standard
+  for reserved cores is the kubelet's `static` CPU manager with a
+  Guaranteed QoS pod. It is not on this bench yet, so that this ladder
+  compares with amendments 1 and 2 on an unchanged bench. It goes into
+  the manifests after this step (ROADMAP 6c).
+- **Load:** each arm re-thins the same `conv` window with the same
+  seed to its own mean rate. The window's mean is about 34 req/s, so
+  time is not compressed and every rep is 1200 s long.
+
+**Arms** (`r1/ARM@R` = ARM on 1 replica at R req/s), jobs 9 and 10 of the
+workflow:
+- job 9: `nopolicy` at 1.5, 2.0, 2.5, 3.0, then the guardrail at 3.0
+  with m = 4, 8, 12;
+- job 10: `nopolicy` at 3.0, 2.5, 2.0, 1.5, then the guardrail at 3.0
+  with m = 12, 8, 4.
+
+**Rules,** applied in each job on its own:
+- **C1:** the highest rate of the ladder that is below the first rate
+  where `nopolicy` misses either tenant's budget (premium 1 %, batch 5 %).
+- **m\*:** at 3.0 req/s, the smallest m whose next value in the sweep adds
+  less than 5 % good tokens. This is amendment 1's rule.
+
+**Hypotheses,** each to hold in both jobs:
+- **H7:** C1 >= 2.0 req/s. One replica holds at least twice D-0181's C
+  for two replicas.
+- **H8:** some rate of the ladder misses a budget, so the ladder brackets
+  capacity. If H8 is refuted, capacity is above 3.0 req/s and the ladder
+  needs another amendment before any number is declared.
+- **H9:** m\* <= 8 at 3.0 req/s. If H9 is refuted, the declared 4 per
+  replica moves up.
+- **H4** (restarts) is unchanged.
+
+**Declaration:** the smaller C1 and the larger m\* of the two jobs are
+declared, each in its own decision. This replaces D-0181's reading per
+replica.
+
+## Amendment 4 (2026-11-29, after D-0185, before any run of jobs 11 and 12)
+
+Amendment 3 (`docs/evidence/capacity-ladder-2026-11-29.md`, D-0185)
+declared one replica at C1 = 1.5 req/s and the guardrail at m\* = 12. At
+3.0 req/s, m12 also burned 2.4-7.3 x less premium budget than no policy,
+with the same good tokens. That was not a written hypothesis. This
+amendment tests it (ROADMAP step 6d).
+
+**Set-up:** amendment 3's, on one replica. The cores are still not
+reserved by the kubelet's `static` CPU manager, so this bench compares
+with amendment 3.
+
+**Arms** (`r1/ARM@R`), jobs 11 and 12 of the workflow:
+- job 11: `nopolicy@2.0, m12@2.0, nopolicy@2.5, m12@2.5, nopolicy@3.0,
+  m12@3.0, m16@3.0`;
+- job 12: the reverse.
+
+Each m12 rep sits next to the nopolicy rep at the same rate, in the same
+job.
+
+**Rules:** C1 per arm is amendment 3's rule, applied to that arm's reps
+alone.
+
+**Hypotheses,** each to hold in both jobs:
+- **H10 (the gate extends capacity):** C1 with m12 >= 2.5 req/s,
+  against 1.5 without policy (D-0185).
+- **H11 (premium protection at no cost):** at every rate, m12's premium
+  budget burned is at most half of no policy's, and its good tokens are
+  at least 0.98 x.
+- **H12 (12 is enough):** at 3.0 req/s, m16 serves less than 1.05 x the
+  good tokens of m12.
+- **H4** (restarts) is unchanged.
+
+**Declaration:**
+- If H10 and H11 hold, the guardrail at m12 becomes the declared
+  configuration of a replica. Its capacity is the smaller C1 with m12 of
+  the two jobs.
+- If H12 is refuted, m16 replaces m12.
+- If H11 is refuted, D-0185 stands as it is.
