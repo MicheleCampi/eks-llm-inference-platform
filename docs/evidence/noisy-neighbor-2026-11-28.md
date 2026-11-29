@@ -90,7 +90,12 @@ Guardrail checks, identical in both jobs:
    SLO-capacity point of the step 7 rule (0.375 req/s here). At 1.5 x C
    the pool is still far from the throughput knee measured in step 6, so
    batch did not crowd premium out. Premium missed its tight SLO (T and P
-   set at 2 x p95 one at a time) by itself, in both arms.
+   set at 2 x p95 one at a time) by itself, in both arms. The replica-contention
+   run of the same night (eks #108, D-0184)
+   gives the likely reason: two vLLM engines on the same 4 vCPUs contend
+   even with separate cores, so on kind the noisy neighbor is the host, and
+   a separate pool on the same host does not remove it. On EKS a premium
+   pool means its own instances.
 3. **Isolation with no neighbor costs premium a little.** On Intel, premium
    TTFT p95 went from 0.55-0.59 s shared to 0.67 s isolated, because in
    `shared` premium requests spread over two replicas and in `isolated` over
