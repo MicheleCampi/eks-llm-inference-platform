@@ -1,0 +1,83 @@
+# Supply chain, ROADMAP 8b: the operator image runs only if its SLSA build
+# provenance verifies. The operator's release workflow (release-image.yml,
+# actions/attest-build-provenance, SLSA Build L2) signs the provenance with a
+# short-lived Sigstore certificate issued to the workflow's GitHub OIDC
+# identity, logs it in the public Rekor and pushes the bundle to GHCR next to
+# the image (OCI referrer). Kyverno checks, at admission:
+# - the bundle's certificate names that workflow file, in that repository, on
+#   a release tag v*.*.*: a main-branch build (also attested) is refused;
+# - the signature and the Rekor inclusion (trust root from Sigstore's TUF);
+# - the in-toto statement has predicate https://slsa.dev/provenance/v1 for
+#   this image digest, and names the same repository as its workflow source.
+# An image with no provenance (early releases such as v0.5.0) is refused.
+#
+# The tag is resolved to its digest once, verified, and the Pod is rewritten
+# to that digest (mutateDigest), so the kubelet pulls exactly what was
+# verified. Pods only, no autogen: digest mutation on a Deployment would make
+# Argo CD see drift on every sync; a Deployment with a bad image is admitted
+# and its ReplicaSet reports FailedCreate with this message.
+#
+# matchConditions limit the webhook call to Pods that reference this image,
+# so failurePolicy Fail (fail closed if Kyverno or the registry is down)
+# never blocks any other Pod. The admission controller needs egress to
+# ghcr.io, rekor.sigstore.dev and tuf-repo-cdn.sigstore.dev.
+# Proven on kind by tests/provenance/run.sh (.github/workflows/provenance.yml).
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: verify-operator-provenance
+  annotations:
+    policies.kyverno.io/description: The operator image runs only with SLSA provenance signed by its release workflow on a v* tag; Pods are pinned to the verified digest.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  webhookConfiguration:
+    timeoutSeconds: 30
+  evaluation:
+    background:
+      enabled: false
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  matchConditions:
+    - name: references-the-operator-image
+      expression: >-
+        (object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : []))
+        .exists(c, c.image.startsWith('ghcr.io/michelecampi/vllm-coldstart-operator'))
+  matchImageReferences:
+    - glob: ghcr.io/michelecampi/vllm-coldstart-operator*
+  validationConfigurations:
+    mutateDigest: true
+    verifyDigest: true
+    required: true
+  attestors:
+    - name: release
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subjectRegExp: '^https://github\.com/MicheleCampi/vllm-coldstart-operator/\.github/workflows/release-image\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
+        ctlog:
+          url: https://rekor.sigstore.dev
+  attestations:
+    - name: slsa
+      intoto:
+        type: https://slsa.dev/provenance/v1
+  variables:
+    # Only the images matchImageReferences selects, in every container list.
+    - name: operatorImages
+      expression: images.containers + images.initContainers + images.ephemeralContainers
+  validations:
+    - expression: >-
+        variables.operatorImages.map(image, verifyAttestationSignatures(image, attestations.slsa, [attestors.release])).all(e, e > 0)
+      message: "no SLSA provenance signed by the operator's release workflow on a v* tag"
+    - expression: >-
+        variables.operatorImages.map(image, extractPayload(image, attestations.slsa).predicate.buildDefinition.externalParameters.workflow.repository)
+        .all(r, r == 'https://github.com/MicheleCampi/vllm-coldstart-operator')
+      message: "the SLSA provenance names another source repository"

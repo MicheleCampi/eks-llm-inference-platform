@@ -58,6 +58,7 @@ spec:
     - {group: karpenter.sh, kind: NodePool}
     - {group: karpenter.k8s.aws, kind: EC2NodeClass}
     - {group: policies.kyverno.io, kind: ValidatingPolicy}
+    - {group: policies.kyverno.io, kind: ImageValidatingPolicy}
 ---
 # default: closed, so an Application left without a project deploys nothing.
 apiVersion: argoproj.io/v1alpha1

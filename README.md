@@ -199,6 +199,18 @@ tag; everything else reconciles from Git.
   namespaces may not tolerate the taint of pool system
   (`restrict-system-pool`, since v2.3.6; the game day probe is the one named
   exception).
+- **Operator image admitted only with SLSA provenance.** An
+  `ImageValidatingPolicy` (`verify-operator-provenance`) verifies, at
+  admission, the SLSA Build L2 provenance the operator's release workflow
+  attaches to its image on GHCR (`actions/attest-build-provenance`, Sigstore
+  keyless, Rekor): the certificate must name `release-image.yml` of that
+  repository on a `v*` tag, and the admitted Pod is rewritten to the verified
+  digest. Refused: an image without provenance, a main-branch build, a tag
+  pointing at another digest, also in an init container. Fail closed, but the
+  webhook is called only for Pods that reference the operator image. Proven on
+  kind on every policy, operator or Kyverno change and weekly
+  (`.github/workflows/provenance.yml`, `tests/provenance/run.sh`). Not yet
+  applied live; third-party images (vLLM, Argo CD, Karpenter) are not covered.
 - **Pool system for the platform only.** The managed node group carries the
   taint `CriticalAddonsOnly=true:NoSchedule`, the EKS convention for an add-on
   node group. Every platform workload (Argo CD, Karpenter, ESO, Kyverno and its

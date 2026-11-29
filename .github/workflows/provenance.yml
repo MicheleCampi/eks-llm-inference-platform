@@ -1,0 +1,64 @@
+name: provenance
+
+# Supply chain (ROADMAP 8b): the ImageValidatingPolicy that verifies the
+# operator's SLSA build provenance (gitops/policies/verify-operator-provenance.yaml),
+# enforced by the Kyverno chart Argo CD deploys, on kind, on a GitHub-hosted
+# runner: zero cloud cost. Positive cases (the release Argo CD deploys, by tag
+# and by digest) must be admitted and pinned to the verified digest; negative
+# cases (no attestation, a main-branch build, a tag pointing at another
+# digest, an init container) must be refused. Runs when the policy, the
+# operator release (a Renovate bump must carry valid provenance) or the
+# Kyverno pins change, and every Monday: Sigstore's trust root rotates.
+
+on:
+  pull_request:
+    paths:
+      - gitops/policies/verify-operator-provenance.yaml
+      - gitops/apps/vllm-coldstart-operator.yaml
+      - gitops/apps/kyverno.yaml
+      - ci/versions.env
+      - tests/provenance/**
+      - .github/workflows/provenance.yml
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: provenance-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KIND_VERSION: v0.33.0
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+
+jobs:
+  admission:
+    name: admission (signed release admitted and pinned; unattested, main-branch and mismatched digests refused)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned tools (helm from inference-platform-ci; kind by SHA-256)
+        run: |
+          bash ci/install-tools.sh > /dev/null
+          echo "$PWD/.ci-bin" >> "$GITHUB_PATH"
+          curl -fsSLo /tmp/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          echo "$KIND_SHA256  /tmp/kind" | sha256sum -c -
+          sudo install /tmp/kind /usr/local/bin/kind
+      - name: kind, Kyverno, the policy
+        run: bash tests/provenance/run.sh up
+      - name: Cases
+        run: bash tests/provenance/run.sh cases
+      - name: Cluster state on failure
+        if: failure()
+        timeout-minutes: 3
+        run: |
+          kubectl get imagevalidatingpolicies.policies.kyverno.io -o yaml || true
+          kubectl get mutatingwebhookconfigurations,validatingwebhookconfigurations || true
+          kubectl -n kyverno get pods -o wide || true
+          kubectl -n kyverno logs deploy/kyverno-admission-controller --tail=200 || true
