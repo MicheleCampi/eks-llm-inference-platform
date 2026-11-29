@@ -35,6 +35,12 @@ jobs:
           persist-credentials: false
       - name: Install pinned tools (inference-platform-ci, pinned in ci/platform-ci.env)
         run: bash ci/install-tools.sh
+      - name: Restore the verified OCI charts (ECR Public limits anonymous pulls per IP)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ci-charts
+          key: ci-charts-${{ hashFiles('ci/versions.env') }}
+          restore-keys: ci-charts-
       - name: List the images the platform runs
         run: IMAGES_OUT="$RUNNER_TEMP/images.txt" bash ci/validate-gitops.sh > "$RUNNER_TEMP/gitops.log" 2>&1 || { tail -40 "$RUNNER_TEMP/gitops.log"; exit 1; }
       - name: Scan
