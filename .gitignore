@@ -6,3 +6,5 @@
 crash.log
 .ci-bin/
 modules/*/.terraform.lock.hcl
+__pycache__/
+*.pyc
