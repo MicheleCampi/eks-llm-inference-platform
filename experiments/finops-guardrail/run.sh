@@ -155,6 +155,12 @@ arm)
   MAX_CONC=${MAX_CONC:-1}   # requests per replica (experiments/capacity-knee)
   REPLICAS=${REPLICAS:-2}   # model replicas (capacity-knee amendment 2)
   replicas "$REPLICAS"
+  # capacity-knee amendment 3: RATE re-thins the schedule to RATE req/s mean
+  # (same window and seed; time compressed above the window's mean rate).
+  if [ -n "${RATE:-}" ]; then
+    python3 "$TR/trace.py" thin "$TR/results/window-$TRACE.json" "$RATE" "$SEED" "$TR/results/schedule-$TRACE.json" | tee -a "$LOG"
+  fi
+  rate=${RATE:-$(calib rate)}
   r0=$(restarts)
   T=$(calib T); P=$(calib P)
   model=${MODEL_NAME:-$MODEL}
@@ -176,7 +182,7 @@ arm)
   k rollout status deploy/router-epp --timeout=300s | tee -a "$LOG"
   sleep 15  # EPP discovers the pods and the objectives, and scrapes the pods once
   k get inferencepool,inferenceobjective -o wide 2>&1 | tee -a "$LOG" || true
-  say "arm $arm ($name): $REPLICAS replica(s), T $T s, P $P s, tenants $TENANTS${ttl:+, batch TTL $ttl, maxConcurrency $MAX_CONC}"
+  say "arm $arm ($name): $REPLICAS replica(s), $rate req/s, T $T s, P $P s, tenants $TENANTS${ttl:+, batch TTL $ttl, maxConcurrency $MAX_CONC}"
   replay replay "results/$name.jsonl" --arm "$arm" --url http://router-epp:8081 --model "$model" \
     --schedule "/in/schedule-$TRACE.json" --ttft-slo "$T" --tpot-slo "$P" --tenants "$TENANTS"
   k logs deploy/router-epp -c epp --tail=-1 > "results/$name.epp.log" 2>&1 || true
@@ -188,14 +194,14 @@ arm)
     k get pod "$pod" -o jsonpath='{.status.containerStatuses[0].lastState.terminated}' > "results/$name.$pod.last-state.json" || true
     k logs "$pod" --previous --tail=200 > "results/$name.$pod.prev.log" 2>&1 || true
   done
-  printf '{"name": "%s", "arm": "%s", "T": %s, "P": %s, "batch_ttft_x": %s, "tenants": "%s", "max_conc": %s, "replicas": %s, "restarts": %s}\n' \
-    "$name" "$arm" "$T" "$P" "$BATCH_TTFT_X" "$TENANTS" "$([ "$arm" = guardrail ] && echo "$MAX_CONC" || echo null)" "$REPLICAS" "$((r1 - r0))" > "results/$name.meta.json"
+  printf '{"name": "%s", "arm": "%s", "T": %s, "P": %s, "batch_ttft_x": %s, "tenants": "%s", "max_conc": %s, "replicas": %s, "rate": %s, "restarts": %s}\n' \
+    "$name" "$arm" "$T" "$P" "$BATCH_TTFT_X" "$TENANTS" "$([ "$arm" = guardrail ] && echo "$MAX_CONC" || echo null)" "$REPLICAS" "$rate" "$((r1 - r0))" > "results/$name.meta.json"
   python3 report.py --one "results/$name.jsonl" "results/$name.meta.json" | tee -a "$LOG"
   helm uninstall router -n "$NS" --wait >/dev/null 2>&1 || true
   ;;
 report)
   ls results/*.meta.json >/dev/null 2>&1 || { echo "no results yet"; exit 0; }
-  python3 report.py ${KNEE:+--knee} ${CONTENTION:+--contention} results | tee results/report.md
+  python3 report.py ${KNEE:+--knee} ${CONTENTION:+--contention} ${LADDER:+--ladder} results | tee results/report.md
   ;;
 down)
   kind delete cluster --name "$CLUSTER"
