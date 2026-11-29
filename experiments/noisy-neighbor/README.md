@@ -140,7 +140,7 @@ its good tokens may fall by more than premium gains), H3 and H4 hold.
 
 ## Amendment 1 (2026-11-28, after the first calibration, before any arm)
 
-Run 46179788377, job 1 (Intel runner, AMX present), stopped in calibration:
+Run 46179788377, job 1 (AMD EPYC 9V74 runner, AVX-512), stopped in calibration:
 T = 4.3 s and P = 0.12 s one at a time, then the lowest rung of the step 7
 Poisson ladder, 0.25 req/s, broke the SLO (14 requests, 1 bad: TPOT p95
 0.178 s against P = 0.12 s, no failures). With 14 requests one slow
@@ -155,3 +155,7 @@ and thresholds. If C comes out below 0.25 req/s, the replay is still at
 run never started (runner without AMX, then without AVX-512, re-dispatched
 twice by the step 8 rule), and its last re-dispatch was cancelled so that
 both jobs run this amendment.
+
+Correction (2026-11-29): the runner of that stopped job was an AMD EPYC
+9V74 with AVX-512, not an Intel with AMX as first written above; read from
+the job log. Nothing else in amendment 1 changes.
