@@ -5,7 +5,7 @@ SLO, good tokens; EUR per million good tokens of the window; then H1-H3
 against their written thresholds, each comparison inside one job.
 Usage: report.py RESULTS_DIR [RESULTS_DIR ...]   (one directory per job)
        report.py --one REP.jsonl REP.meta.json   (one line, after a rep)
-       report.py --knee | --contention | --ladder RESULTS_DIR ...   (capacity-knee, amendments 1-3)"""
+       report.py --knee | --contention | --ladder | --gate RESULTS_DIR ...   (capacity-knee, amendments 1-4)"""
 import glob
 import json
 import os
@@ -22,6 +22,7 @@ BUDGET = {"premium": 0.01, "batch": 0.05}
 KNEE = False
 CONTENTION = False
 LADDER = False
+GATE = False
 
 
 def load(path):
@@ -199,8 +200,61 @@ def ladder(jobs):
     print(f"- H4: {restarts} model container restarts; {'not observed' if restarts == 0 else 'see *.last-state.json and *.prev.log per rep'}")
 
 
+def gate(jobs):
+    """capacity-knee amendment 4: the guardrail at m12 (and m16 at the top rate) against no policy, on one replica."""
+    print("## The guardrail at m12 on one replica (capacity-knee amendment 4)\n")
+    gt = lambda r: sum(t["good_tokens"] for t in r["tenants"].values())
+    ok = lambda r: all((v["budget"] or 0) <= 1.0 for v in r["tenants"].values())
+    h = {"H10": [], "H11": [], "H12": []}
+    restarts = 0
+    for job, rows in sorted(jobs.items()):
+        rows = [r for r in rows if r["replicas"] == 1 and r["rate"] is not None]
+        rows.sort(key=lambda r: (float(r["rate"]), r["max_conc"] or 0))
+        print(f"### {job}\n")
+        print("| rep | rate (req/s) | arm | requests | good | good tokens | EUR per M good tokens | premium budget | batch budget | premium TTFT p95 | batch 429 | restarts |")
+        print("|---|---|---|---|---|---|---|---|---|---|---|---|")
+        for r in rows:
+            t = r["tenants"]
+            print(f"| {r['name']} | {r['rate']} | {r['arm']}{'' if r['max_conc'] is None else ' m' + str(r['max_conc'])} | "
+                  f"{sum(v['requests'] for v in t.values())} | {sum(v['good'] for v in t.values())} | {gt(r)} | {fmt(r['eur_per_mgood'])} | "
+                  f"{fmt(t['premium']['budget'], True)} | {fmt(t['batch']['budget'], True)} | {fmt(t['premium']['ttft_p95'])} | "
+                  f"{t['batch']['classes'].get('429', 0)} | {r.get('restarts', 0)} |")
+            restarts += r.get("restarts") or 0
+        print()
+        key = lambda r: ("nopolicy" if r["arm"] == "nopolicy" else f"m{r['max_conc']}", float(r["rate"]))
+        by = {key(r): r for r in rows}
+        def c1(arm):
+            c = None
+            for rate in sorted(x for a, x in by if a == arm):
+                if not ok(by[(arm, rate)]):
+                    return c, rate
+                c = rate
+            return c, None
+        cn, fn = c1("nopolicy")
+        cg, fg = c1("m12")
+        print(f"C1 nopolicy = {cn} req/s (first miss {fn}); C1 m12 = {cg} req/s (first miss {fg})\n")
+        h["H10"].append((cg is not None and cg >= 2.5, f"{job}: C1 with m12 = {cg} req/s (limit >= 2.5; nopolicy {cn})"))
+        for (a, rate), r in sorted(by.items()):
+            if a != "m12" or ("nopolicy", rate) not in by:
+                continue
+            n = by[("nopolicy", rate)]
+            pb, pn = r["tenants"]["premium"]["budget"], n["tenants"]["premium"]["budget"]
+            h["H11"].append((pb <= 0.5 * pn and gt(r) >= 0.98 * gt(n),
+                             f"{job} at {rate}: premium budget {fmt(pb, True)} vs {fmt(pn, True)} (limit half), good tokens {gt(r)} vs {gt(n)} (limit >= 0.98 x)"))
+        top = max((x for a, x in by if a == "m16"), default=None)
+        if top is not None and ("m12", top) in by:
+            g16, g12 = gt(by[("m16", top)]), gt(by[("m12", top)])
+            h["H12"].append((g16 < 1.05 * g12, f"{job} at {top}: m16 {g16} vs m12 {g12} good tokens (limit < 1.05 x)"))
+    for k, rs in h.items():
+        print(f"- {k} ({'holds' if rs and all(o for o, _ in rs) else 'refuted' if rs else 'not evaluated'}): " + "; ".join(t for _, t in rs))
+    print(f"- H4: {restarts} model container restarts; {'not observed' if restarts == 0 else 'see *.last-state.json and *.prev.log per rep'}")
+
+
 def main():
-    global CONTENTION, LADDER
+    global CONTENTION, LADDER, GATE
+    if sys.argv[1] == "--gate":
+        del sys.argv[1]
+        GATE = True
     if sys.argv[1] == "--ladder":
         del sys.argv[1]
         LADDER = True
@@ -234,6 +288,9 @@ def main():
                 print(f"| {r['name']} | {r['arm']} | {t} | {v['requests']} | {v['good']} | {cl} | {fmt(v['budget'], True)} | "
                       f"{fmt(v['ttft_p95'])} | {fmt(v['queue_ms_p95'])} | {fmt(r['eur_per_mgood'])} |")
         print()
+    if GATE:
+        gate(jobs)
+        return
     if LADDER:
         ladder(jobs)
         return

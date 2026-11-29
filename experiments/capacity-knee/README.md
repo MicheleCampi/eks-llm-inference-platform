@@ -218,3 +218,43 @@ workflow:
 **Declaration:** the smaller C1 and the larger m\* of the two jobs are
 declared, each in its own decision. This replaces D-0181's reading per
 replica.
+
+## Amendment 4 (2026-11-29, after D-0185, before any run of jobs 11 and 12)
+
+Amendment 3 (`docs/evidence/capacity-ladder-2026-11-29.md`, D-0185)
+declared one replica at C1 = 1.5 req/s and the guardrail at m\* = 12. At
+3.0 req/s, m12 also burned 2.4-7.3 x less premium budget than no policy,
+with the same good tokens. That was not a written hypothesis. This
+amendment tests it (ROADMAP step 6d).
+
+**Set-up:** amendment 3's, on one replica. The cores are still not
+reserved by the kubelet's `static` CPU manager, so this bench compares
+with amendment 3.
+
+**Arms** (`r1/ARM@R`), jobs 11 and 12 of the workflow:
+- job 11: `nopolicy@2.0, m12@2.0, nopolicy@2.5, m12@2.5, nopolicy@3.0,
+  m12@3.0, m16@3.0`;
+- job 12: the reverse.
+
+Each m12 rep sits next to the nopolicy rep at the same rate, in the same
+job.
+
+**Rules:** C1 per arm is amendment 3's rule, applied to that arm's reps
+alone.
+
+**Hypotheses,** each to hold in both jobs:
+- **H10 (the gate extends capacity):** C1 with m12 >= 2.5 req/s,
+  against 1.5 without policy (D-0185).
+- **H11 (premium protection at no cost):** at every rate, m12's premium
+  budget burned is at most half of no policy's, and its good tokens are
+  at least 0.98 x.
+- **H12 (12 is enough):** at 3.0 req/s, m16 serves less than 1.05 x the
+  good tokens of m12.
+- **H4** (restarts) is unchanged.
+
+**Declaration:**
+- If H10 and H11 hold, the guardrail at m12 becomes the declared
+  configuration of a replica. Its capacity is the smaller C1 with m12 of
+  the two jobs.
+- If H12 is refuted, m16 replaces m12.
+- If H11 is refuted, D-0185 stands as it is.

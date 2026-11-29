@@ -201,7 +201,7 @@ arm)
   ;;
 report)
   ls results/*.meta.json >/dev/null 2>&1 || { echo "no results yet"; exit 0; }
-  python3 report.py ${KNEE:+--knee} ${CONTENTION:+--contention} ${LADDER:+--ladder} results | tee results/report.md
+  python3 report.py ${KNEE:+--knee} ${CONTENTION:+--contention} ${LADDER:+--ladder} ${GATE:+--gate} results | tee results/report.md
   ;;
 down)
   kind delete cluster --name "$CLUSTER"
