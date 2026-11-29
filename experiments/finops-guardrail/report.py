@@ -4,19 +4,23 @@ per tenant, responses by class, error budget burned against the tenant's own
 SLO, good tokens; EUR per million good tokens of the window; then H1-H3
 against their written thresholds, each comparison inside one job.
 Usage: report.py RESULTS_DIR [RESULTS_DIR ...]   (one directory per job)
-       report.py --one REP.jsonl REP.meta.json   (one line, after a rep)"""
+       report.py --one REP.jsonl REP.meta.json   (one line, after a rep)
+       report.py --knee | --contention RESULTS_DIR ...   (capacity-knee, amendments 1 and 2)"""
 import glob
 import json
 import os
 import statistics as st
 import sys
 
-# Step 7 reference price (README "Cost"): 4 vCPU of replicas, on demand,
-# eu-west-1, read 17/11; not a price paid.
-USD_PER_H = 2 * 0.1067
+# Step 7 reference price (README "Cost"): 2 vCPU per replica, on demand,
+# eu-west-1, read 17/11; not a price paid. Two replicas unless the rep's
+# meta says otherwise (capacity-knee amendment 2).
+USD_PER_REPLICA_H = 0.1067
+USD_PER_H = 2 * USD_PER_REPLICA_H
 EUR_PER_USD = float(os.environ.get("EUR_PER_USD", "0.86"))
 BUDGET = {"premium": 0.01, "batch": 0.05}
 KNEE = False
+CONTENTION = False
 
 
 def load(path):
@@ -53,7 +57,7 @@ def rep_row(jsonl, meta):
     reqs, summary = load(jsonl)
     T, P, x = meta["T"], meta["P"], meta["batch_ttft_x"]
     row = {"name": meta["name"], "arm": meta["arm"], "wall_s": (summary or {}).get("wall_s"), "tenants": {},
-           "max_conc": meta.get("max_conc"), "restarts": meta.get("restarts")}
+           "max_conc": meta.get("max_conc"), "replicas": meta.get("replicas", 2), "restarts": meta.get("restarts")}
     for tenant in ("premium", "batch"):
         rs = [r for r in reqs if r.get("tenant") == tenant]
         g = [r for r in rs if good(r, tenant, T, P, x)]
@@ -70,7 +74,7 @@ def rep_row(jsonl, meta):
             "queue_ms_p95": sorted(q)[min(len(q) - 1, int(0.95 * len(q)))] if q else None,
         }
     window_h = (row["wall_s"] or 1200) / 3600
-    eur = USD_PER_H * EUR_PER_USD * window_h
+    eur = row["replicas"] * USD_PER_REPLICA_H * EUR_PER_USD * window_h
     gt = sum(t["good_tokens"] for t in row["tenants"].values())
     row["eur_window"] = eur
     row["eur_per_mgood"] = eur / gt * 1e6 if gt else None
@@ -117,7 +121,41 @@ def knee(jobs):
     print(f"- H4: {restarts} model container restarts; {'not observed' if restarts == 0 else 'see *.last-state.json and *.prev.log per rep'}")
 
 
+def contention(jobs):
+    """capacity-knee amendment 2: one replica against two, same load and SLO."""
+    print("## One replica against two (capacity-knee amendment 2)\n")
+    gt = lambda r: sum(t["good_tokens"] for t in r["tenants"].values())
+    h = {"H5": [], "H6": []}
+    restarts = 0
+    for job, rows in sorted(jobs.items()):
+        print(f"### {job}\n")
+        print("| rep | replicas | arm | good tokens | good tokens per replica | EUR per M good tokens | premium budget | batch 429 | restarts |")
+        print("|---|---|---|---|---|---|---|---|---|")
+        for r in rows:
+            print(f"| {r['name']} | {r['replicas']} | {r['arm']}{'' if r['max_conc'] is None else ' m' + str(r['max_conc'])} | {gt(r)} | "
+                  f"{gt(r) / r['replicas']:.0f} | {fmt(r['eur_per_mgood'])} | {fmt(r['tenants']['premium']['budget'], True)} | "
+                  f"{r['tenants']['batch']['classes'].get('429', 0)} | {r.get('restarts', 0)} |")
+            restarts += r.get("restarts") or 0
+        print()
+        med = lambda xs: st.median(xs) if xs else None
+        g1 = med([gt(r) for r in rows if r["arm"] == "nopolicy" and r["replicas"] == 1])
+        g2 = med([gt(r) for r in rows if r["arm"] == "nopolicy" and r["replicas"] == 2])
+        if g1 is not None and g2:
+            h["H5"].append((g1 >= 0.6 * g2, f"{job}: nopolicy good tokens {g1:.0f} on 1 replica vs {g2:.0f} on 2 ({g1 / g2:.2f} x, limit >= 0.6 x)"))
+        m = {r["max_conc"]: gt(r) for r in rows if r["replicas"] == 1 and r["max_conc"]}
+        if g1 and 4 in m and 8 in m:
+            h["H6"].append((m[4] >= 0.9 * g1 and m[8] < 1.05 * m[4],
+                            f"{job}: on 1 replica m4 {m[4]} vs nopolicy {g1:.0f} (limit >= 0.9 x), m8 {m[8]} vs m4 (limit < 1.05 x)"))
+    for k, rs in h.items():
+        print(f"- {k} ({'holds' if rs and all(ok for ok, _ in rs) else 'refuted' if rs else 'not evaluated'}): " + "; ".join(t for _, t in rs))
+    print(f"- H4: {restarts} model container restarts; {'not observed' if restarts == 0 else 'see *.last-state.json and *.prev.log per rep'}")
+
+
 def main():
+    global CONTENTION
+    if sys.argv[1] == "--contention":
+        del sys.argv[1]
+        CONTENTION = True
     if sys.argv[1] == "--knee":
         del sys.argv[1]
         global KNEE
@@ -134,7 +172,7 @@ def main():
         if rows:
             jobs[os.path.basename(os.path.normpath(d))] = rows
     print("# FinOps guardrail report\n")
-    print(f"Reference price {USD_PER_H:.4f} USD/h x {EUR_PER_USD} EUR/USD; budgets: premium 1 %, batch 5 %.\n")
+    print(f"Reference price {USD_PER_REPLICA_H:.4f} USD per replica-hour x {EUR_PER_USD} EUR/USD; budgets: premium 1 %, batch 5 %.\n")
     for job, rows in sorted(jobs.items()):
         print(f"## {job}\n")
         print("| rep | arm | tenant | requests | good | responses | budget burned | TTFT p95 (200s) | queue p95 ms | EUR per M good tokens (window) |")
@@ -145,6 +183,9 @@ def main():
                 print(f"| {r['name']} | {r['arm']} | {t} | {v['requests']} | {v['good']} | {cl} | {fmt(v['budget'], True)} | "
                       f"{fmt(v['ttft_p95'])} | {fmt(v['queue_ms_p95'])} | {fmt(r['eur_per_mgood'])} |")
         print()
+    if CONTENTION:
+        contention(jobs)
+        return
     if KNEE:
         knee(jobs)
         return

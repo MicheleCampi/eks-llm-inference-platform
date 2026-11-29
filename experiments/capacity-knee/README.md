@@ -130,3 +130,42 @@ Changes, for run 2 only (jobs 5 and 6 of the workflow):
    with `m4` and needs m\* < 12. H2 to H4 are unchanged.
 
 Every other rule above is unchanged.
+
+## Amendment 2 (2026-11-28, after D-0183, before any run of jobs 7 and 8)
+
+Step 6b (`docs/evidence/autoscaling-knee-2026-11-28.md`, D-0183) found
+that on this 4-CPU runner a second vLLM replica made the SLO worse, not
+better. The probable cause is CPU contention: replica 0 owns cores 0-1,
+replica 1 owns cores 2-3, and Envoy, the EPP and the load generator compete
+with both engines. Amendment 1 calibrated and swept with 2 replicas, so its
+knee "per replica" may be a knee of two replicas on shared CPU. This
+amendment measures one replica against two, at the same load and SLO.
+
+Set-up: amendment 1's, T = 0.9 s, P = 0.13 s, C = 1.0 req/s, so the
+replay is 1.5 req/s. Jobs run only on Intel Xeon 6975P-C. With one
+replica, the model runs on cores 0-1 and cores 2-3 are left to the
+router, the load generator and the kind control plane. Both
+configurations are saturated at 1.5 req/s: amendment 1's `nopolicy`
+burned 3107-3875 % of the premium budget on 2 replicas. Good tokens
+therefore read capacity.
+
+Arms (`rN/ARM` = ARM on N replicas), jobs 7 and 8 of the workflow:
+- job 7: `r2/nopolicy, r1/nopolicy, r1/m4, r1/m8, r1/nopolicy, r2/nopolicy`;
+- job 8: `r1/nopolicy, r2/nopolicy, r1/m8, r1/m4, r2/nopolicy, r1/nopolicy`.
+
+Every comparison is inside one job, with medians of the two reps for
+`nopolicy`. The price is per replica: 0.1067 USD per replica-hour.
+
+Hypotheses, each to hold in both jobs:
+- **H5 (contention):** good tokens on 1 replica are at least 0.6 x those
+  on 2, so the second replica adds at most 67 %. If H5 holds, D-0181's
+  capacity is re-declared from the 1-replica numbers. If it is refuted,
+  the replicas scale nearly linearly and D-0183's explanation weakens.
+- **H6 (the knee holds on 1 replica):** on 1 replica, `m4` serves at
+  least 0.9 x the good tokens of `nopolicy`, and `m8` serves less than
+  1.05 x `m4`. If H6 is refuted, the declared 4 per replica moves.
+- **H4** (restarts) is unchanged.
+
+Limits: one model, one CPU type, no GPU. This does not separate CPU
+contention from a prefix-cache split between replicas; if H5 holds, the
+next arm pins the router and the load generator away from the engines.
