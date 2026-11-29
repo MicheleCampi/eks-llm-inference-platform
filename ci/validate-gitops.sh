@@ -91,8 +91,8 @@ same eso-sa-matches-pod-identity \
 same secret-name-matches-terraform \
   "$(yq 'select(.kind=="ExternalSecret") | .spec.data[].remoteRef.key' gitops/monitoring/grafana-secret.yaml | sort -u)" \
   "$(sed -n -E 's/^  default += "(.*)"$/\1/p' variables.tf | sed -n 2p)/grafana-cloud-remote-write"
-KC="$W/karpenter-$KARPENTER_CHART_VERSION.tgz"
-check karpenter-render sh -c "helm template karpenter '$KC' -n kube-system --set settings.clusterName=x --include-crds > '$W/karpenter-render.yaml' 2>/dev/null"
+KARP_TGZ="$W/karpenter-$KARPENTER_CHART_VERSION.tgz"
+check karpenter-render sh -c "helm template karpenter '$KARP_TGZ' -n kube-system --set settings.clusterName=x --include-crds > '$W/karpenter-render.yaml' 2>/dev/null"
 same karpenter-metrics-port \
   "$(yq 'select(.kind=="Service" and .metadata.name=="karpenter") | .spec.ports[].name' "$W/karpenter-render.yaml")" http-metrics
 
@@ -192,7 +192,7 @@ mkdir -p "$W/charts" "$W/neg-chart"
 yq '.spec.source.helm.valuesObject' gitops/apps/kyverno.yaml > "$W/kyv-values.yaml"
 yq '.spec.source.helm.valuesObject' gitops/apps/karpenter.yaml > "$W/karp-values.yaml"
 helm template kyverno "$W/kyverno-$KYVERNO_CHART_VERSION.tgz" -n kyverno --skip-tests -f "$W/kyv-values.yaml" > "$W/charts/kyverno.yaml"
-check karpenter-deployed-render sh -c "helm template karpenter '$KC' -n kube-system -f '$W/karp-values.yaml' > '$W/charts/karpenter.yaml' 2>/dev/null"
+check karpenter-deployed-render sh -c "helm template karpenter '$KARP_TGZ' -n kube-system -f '$W/karp-values.yaml' > '$W/charts/karpenter.yaml' 2>/dev/null"
 cp "$W/eso-deployed.yaml" "$W/charts/eso.yaml"; cp "$W/alloy-render.yaml" "$W/charts/alloy.yaml"; cp "$W/ksm-render.yaml" "$W/charts/ksm.yaml"; cp "$W/op-deployed.yaml" "$W/charts/operator.yaml"
 TRIVY_CH=("${CI_BIN:-$PWD/.ci-bin}/trivy" config -q --cache-dir "$W/trivy-cache" --skip-check-update --severity HIGH,CRITICAL --exit-code 1 --ignorefile ci/trivyignore-charts.yaml)
 check argocd-upstream-sha sh -c "echo '$ARGOCD_INSTALL_SHA256  gitops/argocd/upstream/install-v3.6.2.yaml' | sha256sum -c -"
