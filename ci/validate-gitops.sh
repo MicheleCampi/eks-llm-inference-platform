@@ -69,7 +69,7 @@ PY
 helm template external-secrets "$W/external-secrets-$ESO_CHART_VERSION.tgz" -n external-secrets > "$W/eso-render.yaml" 2>/dev/null
 { cat "$W/argo-raw.yaml"; echo "---"; cat "$W/argo-proj-raw.yaml"; } | python3 "$W/served.py" applications.argoproj.io appprojects.argoproj.io > "$W/crd-argo.yaml"
 python3 "$W/served.py" secretstores.external-secrets.io externalsecrets.external-secrets.io < "$W/eso-render.yaml" > "$W/crd-eso.yaml"
-helm template kyverno "$W/kyverno-$KYVERNO_CHART_VERSION.tgz" -n kyverno 2>/dev/null | tee "$W/kyverno-render.yaml" | python3 "$W/served.py" validatingpolicies.policies.kyverno.io > "$W/crd-kyv.yaml"
+helm template kyverno "$W/kyverno-$KYVERNO_CHART_VERSION.tgz" -n kyverno 2>/dev/null | tee "$W/kyverno-render.yaml" | python3 "$W/served.py" validatingpolicies.policies.kyverno.io imagevalidatingpolicies.policies.kyverno.io > "$W/crd-kyv.yaml"
 # ApplicationSet (gitops/apps/karpenter-nodes.yaml): CRD from the vendored
 # Argo CD install, whose SHA-256 is checked below (argocd-upstream-sha).
 python3 "$W/served.py" applicationsets.argoproj.io < gitops/argocd/upstream/install-v3.6.2.yaml > "$W/crd-appset.yaml"
@@ -137,7 +137,12 @@ sed -n 1p "$W/metrics-shipped.log" | sed 's/^/  /'
 echo "== Kyverno policies: the platform complies, rendered with the values ArgoCD deploys"
 # require-pdb reads PodDisruptionBudgets from the cluster (resource.List): the
 # context file stands in for it, with the one PDB tests/live/inflate.yaml creates.
-KY=("$W/kyverno" apply gitops/policies/ --context-file ci/fixtures/kyverno/pdb-context.yaml)
+# ValidatingPolicy only: the ImageValidatingPolicy (verify-operator-provenance)
+# needs the registry and Sigstore, so it is proven in a real admission on kind
+# (.github/workflows/provenance.yml), and this job stays offline.
+mapfile -t VPOL < <(grep -l '^kind: ValidatingPolicy$' gitops/policies/*.yaml)
+[ "${#VPOL[@]}" -ge 7 ] || { echo "FAIL policies: found ${#VPOL[@]} ValidatingPolicy files, expected 7 or more"; fail=1; }
+KY=("$W/kyverno" apply "${VPOL[@]}" --context-file ci/fixtures/kyverno/pdb-context.yaml)
 yq '.spec.source.helm.valuesObject' gitops/apps/external-secrets.yaml > "$W/eso-values.yaml"
 helm template external-secrets "$W/external-secrets-$ESO_CHART_VERSION.tgz" -n external-secrets -f "$W/eso-values.yaml" > "$W/eso-deployed.yaml"
 OV=$(yq '.spec.source.targetRevision' gitops/apps/vllm-coldstart-operator.yaml)

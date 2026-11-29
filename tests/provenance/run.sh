@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# ROADMAP 8b: gitops/policies/verify-operator-provenance.yaml, enforced by the
+# Kyverno chart Argo CD deploys, on kind (cost 0). Each case is a server-side
+# dry run of a Pod, so it goes through both admission webhooks (mutate, then
+# validate) and nothing is pulled or run.
+#   up     kind + Kyverno (chart pinned by SHA-256) + the policy
+#   cases  the positive and negative cases; exit 1 if any case differs
+# Needs kind, helm, kubectl, curl, python3. Kyverno pins from ci/versions.env
+# (the ones validate-gitops.sh checks against gitops/apps/kyverno.yaml); the
+# kind node image the other kind workflows use.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+. ci/versions.env
+eval "$(grep -E '^KIND_NODE_IMAGE=' experiments/prefix-routing/versions.env)"
+CLUSTER=${CLUSTER:-provenance}
+OUT=${OUT:-tests/provenance/results}
+REPO=michelecampi/vllm-coldstart-operator
+IMG=ghcr.io/$REPO
+POLICY=gitops/policies/verify-operator-provenance.yaml
+mkdir -p "$OUT"
+k() { kubectl --request-timeout=60s "$@"; }
+
+up() {
+  kind get clusters | grep -qx "$CLUSTER" || kind create cluster --name "$CLUSTER" --image "$KIND_NODE_IMAGE" --wait 120s
+  helm pull kyverno --repo https://kyverno.github.io/kyverno/ --version "$KYVERNO_CHART_VERSION" -d "$OUT"
+  echo "$KYVERNO_CHART_SHA256  $OUT/kyverno-$KYVERNO_CHART_VERSION.tgz" | sha256sum -c -
+  helm upgrade -i kyverno "$OUT/kyverno-$KYVERNO_CHART_VERSION.tgz" -n kyverno --create-namespace --wait --timeout 10m
+  k apply -f "$POLICY"
+}
+
+# Digest of a tag, from the GHCR registry API (anonymous pull token).
+digest() {
+  local t; t=$(curl -fsS "https://ghcr.io/token?scope=repository:$REPO:pull" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+  curl -fsSI -H "Authorization: Bearer $t" \
+    -H 'Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json' \
+    "https://ghcr.io/v2/$REPO/manifests/$1" | tr -d '\r' | sed -n 's/^docker-content-digest: //Ip'
+}
+
+pod() { # name image [init]
+  local key=containers; [ "${3:-}" = init ] && key=initContainers
+  cat <<P
+apiVersion: v1
+kind: Pod
+metadata: {name: $1, namespace: default}
+spec:
+  $key: [{name: c, image: "$2"}]
+$([ "${3:-}" = init ] && echo '  containers: [{name: main, image: "registry.k8s.io/pause:3.10.1"}]')
+P
+}
+
+fail=0
+row() { echo "| $1 | \`$2\` | $3 | $4 | $5 |" | tee -a "$OUT/cases.md"; [ "$3" = "$4" ] || fail=1; }
+
+# case name image expect(admitted|denied) [init] [grep for the denial message]
+case_() {
+  local name=$1 image=$2 want=$3 mode=${4:-} msg=${5:-} out got detail
+  if out=$(pod "$name" "$image" "$mode" | k create --dry-run=server -o jsonpath='{.spec.initContainers[*].image} {.spec.containers[*].image}' -f - 2>&1); then
+    got=admitted detail="admitted as \`$(echo "$out" | xargs)\`"
+  else
+    got=denied detail=$(echo "$out" | tr '\n' ' ' | sed 's/|/\\|/g' | cut -c1-300)
+    [ -n "$msg" ] && ! grep -q "$msg" <<<"$out" && { got="denied, other reason"; }
+  fi
+  row "$name" "$image" "$want" "$got" "$detail"
+}
+
+cases() {
+  # The release Argo CD deploys (gitops/apps/vllm-coldstart-operator.yaml).
+  local rel; rel=$(sed -n 's/^    targetRevision: v//p' gitops/apps/vllm-coldstart-operator.yaml)
+  local d_rel d_main d_old
+  d_rel=$(digest "$rel"); d_main=$(digest main); d_old=$(digest 0.5.0)
+  echo "release $rel = $d_rel; main = $d_main; 0.5.0 = $d_old" | tee "$OUT/digests.txt"
+  [ -n "$d_rel" ] && [ -n "$d_main" ] && [ -n "$d_old" ] || { echo "digest lookup failed"; exit 1; }
+  # Kyverno compiles the policy asynchronously: wait until the negative case is denied.
+  for i in $(seq 1 30); do
+    pod warmup "$IMG:0.5.0" | k create --dry-run=server -f - >/dev/null 2>&1 || break
+    sleep 5
+  done
+  echo "| case | image | expected | got | detail |" > "$OUT/cases.md"
+  echo "|---|---|---|---|---|" >> "$OUT/cases.md"
+  local deny="no SLSA provenance signed by the operator's release workflow"
+  case_ p1-release-tag "$IMG:$rel" admitted
+  case_ p2-release-digest "$IMG@$d_rel" admitted
+  case_ n1-no-attestation "$IMG:0.5.0" denied "" "$deny"
+  case_ n2-main-branch-build "$IMG:main" denied "" "$deny"
+  case_ n3-tag-lies-about-digest "$IMG:$rel@$d_main" denied "" "$deny"
+  case_ n4-init-container "$IMG:0.5.0" denied init "$deny"
+  case_ c1-out-of-scope "registry.k8s.io/pause:3.10.1" admitted
+  # P1 must come back pinned to the digest that was verified.
+  if grep -q "^| p1-release-tag .*admitted as \`$IMG:$rel@$d_rel\`" "$OUT/cases.md"; then
+    echo "p1 pinned to $d_rel"
+  else
+    echo "FAIL p1: not rewritten to $IMG:$rel@$d_rel"; fail=1
+  fi
+  [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$OUT/cases.md" >> "$GITHUB_STEP_SUMMARY"
+  [ $fail = 0 ] && echo "all cases as expected" || { echo "FAIL: a case differs"; k -n kyverno logs deploy/kyverno-admission-controller --tail=80 || true; }
+  return $fail
+}
+
+"$@"
