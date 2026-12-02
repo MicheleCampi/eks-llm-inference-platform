@@ -8,7 +8,10 @@
 
 Every pod: Guaranteed QoS with 1 exclusive core (static CPU manager), label
 `version`, readiness on /health, preStop sleep 10 s, grace 60 s, vLLM
---shutdown-timeout 45 (amendment 4: drain in-flight requests on SIGTERM). The vLLM
+--shutdown-timeout 45 (amendment 4: drain in-flight requests on SIGTERM),
+--max-num-queued-reqs 8 (amendment 5: HTTP 503 above 8 in-flight requests,
+before the response starts) and REPLICAS stable pods (amendment 5: 1, at
+6Gi each, so that the stable pod and the surge pod fit the runner). The vLLM
 pins come from the environment (../prefix-routing/versions.env). The only
 differences between versions are the ones README.md "Versions under test"
 names: v2-good changes one environment variable, v2-bad adds
@@ -20,13 +23,16 @@ import sys
 kind, version, backend = sys.argv[1:4]
 assert kind in ("rollout", "deployment") and version in ("v1", "v2-good", "v2-bad") and backend in ("vllm", "stub")
 label = "v1" if version == "v1" else "v2"
+REPLICAS = int(os.environ.get("REPLICAS", "1"))  # amendment 5 (before: 2)
+QUEUED = os.environ.get("MAX_NUM_QUEUED_REQS", "8")  # amendment 5
 extra = "--max-num-seqs 1" if version == "v2-bad" else ""
 
 if backend == "vllm":
-    # Three of these must fit Guaranteed on a 15.6 GiB runner node, next to
-    # Prometheus and the control plane: 4750Mi each, in eager mode (README
-    # amendment 1: with torch.compile the KV cache did not fit).
-    memory = os.environ.get("VLLM_MEMORY", "4750Mi")
+    # Amendment 5: one stable pod and the surge pod fit Guaranteed on a
+    # 15.6 GiB runner node at 6Gi each, above the peak measured under load in
+    # amendment 4 (about 4.8 GB with a 4750Mi limit: cgroup OOM). Eager mode
+    # as since amendment 1.
+    memory = os.environ.get("VLLM_MEMORY", "6Gi")
     container = {
         "name": "vllm",
         "image": "vllm-cpu-ci:pinned",
@@ -45,12 +51,16 @@ if backend == "vllm":
                  # Amendment 4: vLLM aborts in-flight requests on SIGTERM unless
                  # --shutdown-timeout > 0 (default 0 in v0.34.0). preStop 10 s +
                  # 45 s drain stays under the 60 s grace period.
-                 "--shutdown-timeout 45 $EXTRA_ARGS"],
+                 "--shutdown-timeout 45 "
+                 # Amendment 5: bounded admission, HTTP 503 before the
+                 # response starts above this many in-flight requests.
+                 "--max-num-queued-reqs $MAX_NUM_QUEUED_REQS $EXTRA_ARGS"],
         "env": [
             {"name": "MODEL", "value": os.environ["MODEL"]},
             {"name": "MODEL_REVISION", "value": os.environ["MODEL_REVISION"]},
             {"name": "MODEL_REVISION_LABEL", "value": label},
             {"name": "EXTRA_ARGS", "value": extra},
+            {"name": "MAX_NUM_QUEUED_REQS", "value": QUEUED},
             {"name": "HF_HUB_OFFLINE", "value": "1"},
             {"name": "VLLM_CPU_NUM_OF_RESERVED_CPU", "value": "0"},
             {"name": "VLLM_SERVER_DEV_MODE", "value": "1"},
@@ -85,7 +95,8 @@ else:
         "image": os.environ["LOADGEN_IMAGE"],
         "command": ["python3", "/stub/stub_vllm.py"],
         "env": [{"name": "MODEL_REVISION_LABEL", "value": label},
-                {"name": "MAX_NUM_SEQS", "value": "1" if version == "v2-bad" else "256"}],
+                {"name": "MAX_NUM_SEQS", "value": "1" if version == "v2-bad" else "256"},
+                {"name": "MAX_NUM_QUEUED_REQS", "value": QUEUED}],
         "volumeMounts": [{"name": "stub", "mountPath": "/stub"}],
     }
     volumes = [{"name": "stub", "configMap": {"name": "stub-vllm"}}]
@@ -116,14 +127,14 @@ surge = {"maxSurge": 1, "maxUnavailable": 0}  # the operator's (vllm-coldstart-o
 if kind == "deployment":
     obj = {
         "apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "model"},
-        "spec": {"replicas": 2, "selector": {"matchLabels": {"app": "model"}},
+        "spec": {"replicas": REPLICAS, "selector": {"matchLabels": {"app": "model"}},
                  "strategy": {"type": "RollingUpdate", "rollingUpdate": surge}, "template": template},
     }
 else:
     obj = {
         "apiVersion": "argoproj.io/v1alpha1", "kind": "Rollout", "metadata": {"name": "model"},
         "spec": {
-            "replicas": 2, "selector": {"matchLabels": {"app": "model"}}, "template": template,
+            "replicas": REPLICAS, "selector": {"matchLabels": {"app": "model"}}, "template": template,
             "strategy": {"canary": dict(surge, steps=[
                 {"setWeight": 50},
                 {"analysis": {"templates": [{"templateName": "slo-ttft"}],

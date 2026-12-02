@@ -4,7 +4,9 @@ no numbers worth reading): streaming /v1/completions, /health, and /metrics
 with a `vllm:time_to_first_token_seconds` histogram, so that Prometheus, the
 AnalysisTemplate, the Rollout, the watcher and the report run end to end.
 With MAX_NUM_SEQS=1 (the bad version) requests are served one at a time, as
-vLLM's --max-num-seqs 1 does. Standard library only."""
+vLLM's --max-num-seqs 1 does; above MAX_NUM_QUEUED_REQS in-flight requests it
+answers 503 before the stream starts, as vLLM's --max-num-queued-reqs does
+(amendment 5). Standard library only."""
 import json
 import os
 import threading
@@ -14,6 +16,8 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 BUCKETS = [0.001, 0.005, 0.01, 0.02, 0.04, 0.06, 0.08, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0]
 counts, total, lock = [0] * len(BUCKETS), [0, 0.0], threading.Lock()
 slots = threading.Semaphore(int(os.environ.get("MAX_NUM_SEQS", "256")))
+QUEUED = int(os.environ.get("MAX_NUM_QUEUED_REQS", "0")) or None
+inflight = [0]
 
 
 def observe(v):
@@ -55,6 +59,22 @@ class H(BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Length", "0"); self.end_headers(); return
         b = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         n, p = b["max_tokens"], len(b["prompt"].split())
+        with lock:
+            full = QUEUED is not None and inflight[0] >= QUEUED
+            if not full:
+                inflight[0] += 1
+        if full:
+            body = b'{"error": {"message": "queue full", "code": 503}}'
+            self.send_response(503); self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+            return
+        try:
+            self.serve(t0, n, p)
+        finally:
+            with lock:
+                inflight[0] -= 1
+
+    def serve(self, t0, n, p):
         with slots:
             self.send_response(200); self.send_header("Content-Type", "text/event-stream")
             self.send_header("Connection", "close"); self.end_headers()
