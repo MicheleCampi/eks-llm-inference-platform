@@ -184,3 +184,33 @@ A refuted hypothesis is published as refuted.
    in both baselines (3 and 2 restarts, 40 and 32 failed requests), and the
    cause has to be read, not guessed. Hypotheses and thresholds are
    unchanged.
+4. **2026-12-02, before any run under it: ROADMAP step 7 (zero downtime,
+   platform-notes D-0187), set-up and recording only.** D-0174 refuted H1 with
+   two named causes. This amendment removes the first and records the second;
+   it is written before any run with it.
+   - **Drain on SIGTERM.** vLLM v0.34.0 aborts every in-flight request when it
+     gets SIGTERM unless `--shutdown-timeout` is above 0 (default 0:
+     `vllm/config/vllm.py`, `vllm/entrypoints/cli/serve.py` at v0.34.0; the
+     same gap was fixed in llm-d-router's GPU examples on 2026-11-29, #4678).
+     Run 1's failures were requests queued on the canary pod killed by the
+     abort. Every pod, in v1, v2-good and v2-bad, now runs with
+     `--shutdown-timeout 45`: preStop 10 s + 45 s < grace 60 s.
+   - **Restart cause.** After every rep the job log also carries, for every
+     restarted model container, the error lines and the last lines of its
+     previous log (`kubectl logs --previous`), next to the exit code that
+     amendment 3 already records.
+   - **Core isolation is the standard, not a variable** (6e folded into step
+     7 by D-0187): static CPU manager, Guaranteed pods, 1 exclusive core each,
+     as since 2026-11-27.
+   - **Pre-registered for this amendment.** H1 to H4 and every threshold are
+     unchanged and judged again. Two more, judged on the same runs:
+     - **H5 (drain).** 0 failed requests started while the rollout moves
+       pods, from its start to its end (only v1 serving again after an
+       abort, or all v2), in every rep of every arm (`report.py`). Refuted by
+       one.
+     - **H6 (restart cause).** If a v1 container restarts, its previous log
+       names the cause (an error line before exit). Holds if every restart
+       has one; a restart with no error line is reported as unexplained, not
+       guessed.
+   Outcome reported either way; a refuted H1 with H5 holding means the
+   remaining failures are not the rollout's.

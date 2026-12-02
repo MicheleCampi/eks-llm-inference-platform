@@ -228,6 +228,12 @@ EOF
   # kills, in the job log, since the run's artifacts are not always readable.
   k get pods -l app=model -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.labels.version}{" restarts "}{.status.containerStatuses[0].restartCount}{" last "}{.status.containerStatuses[0].lastState.terminated.reason}{" exit "}{.status.containerStatuses[0].lastState.terminated.exitCode}{" at "}{.status.containerStatuses[0].lastState.terminated.finishedAt}{"\n"}{end}' \
     | awk '$4 > 0' | sed "s/^/rep $name restart: /" | tee -a "$LOG" || true
+  # Amendment 4: the restarted container's own last words, from its previous
+  # log (errors and the last lines, not traceback frames).
+  for p in $(k get pods -l app=model -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.containerStatuses[0].restartCount}{"\n"}{end}' | awk '$2 > 0 {print $1}'); do
+    k logs "$p" --previous --tail=300 2>/dev/null | grep -v '^  File \|^    ' | grep -iE 'error|exception|killed|signal|abort|fatal|exit' | tail -25 | sed "s/^/rep $name prevlog $p: /" | tee -a "$LOG" || true
+    k logs "$p" --previous --tail=8 2>/dev/null | sed "s/^/rep $name prevtail $p: /" | tee -a "$LOG" || true
+  done
   grep -E 'OOMKill|Unhealthy|BackOff|Killing' "results/$name.events.txt" | tail -20 | sed "s/^/rep $name event: /" | tee -a "$LOG" || true
   sudo dmesg 2>/dev/null | grep -iE 'killed process|memory cgroup out of memory' | tail -10 | sed "s/^/rep $name dmesg: /" | tee -a "$LOG" || true
   # Per pod, per minute: requests and the fraction with TTFT <= T_b, from
