@@ -7,7 +7,8 @@
     BACKEND  vllm | stub
 
 Every pod: Guaranteed QoS with 1 exclusive core (static CPU manager), label
-`version`, readiness on /health, preStop sleep 10 s, grace 60 s. The vLLM
+`version`, readiness on /health, preStop sleep 10 s, grace 60 s, vLLM
+--shutdown-timeout 45 (amendment 4: drain in-flight requests on SIGTERM). The vLLM
 pins come from the environment (../prefix-routing/versions.env). The only
 differences between versions are the ones README.md "Versions under test"
 names: v2-good changes one environment variable, v2-bad adds
@@ -40,7 +41,11 @@ if backend == "vllm":
                  "export VLLM_CPU_OMP_THREADS_BIND=$cores; "
                  "echo \"version $MODEL_REVISION_LABEL bound to cores $cores, extra args: '$EXTRA_ARGS'\"; "
                  "exec vllm serve \"$MODEL\" --revision \"$MODEL_REVISION\" --tokenizer-revision \"$MODEL_REVISION\" "
-                 "--port 8000 --dtype bfloat16 --max-model-len 2048 --enforce-eager --kv-cache-memory-bytes 536870912 $EXTRA_ARGS"],
+                 "--port 8000 --dtype bfloat16 --max-model-len 2048 --enforce-eager --kv-cache-memory-bytes 536870912 "
+                 # Amendment 4: vLLM aborts in-flight requests on SIGTERM unless
+                 # --shutdown-timeout > 0 (default 0 in v0.34.0). preStop 10 s +
+                 # 45 s drain stays under the 60 s grace period.
+                 "--shutdown-timeout 45 $EXTRA_ARGS"],
         "env": [
             {"name": "MODEL", "value": os.environ["MODEL"]},
             {"name": "MODEL_REVISION", "value": os.environ["MODEL_REVISION"]},

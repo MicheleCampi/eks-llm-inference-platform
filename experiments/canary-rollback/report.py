@@ -64,6 +64,7 @@ def rep_row(d, meta):
         t0 = meta["trigger"]
         ready = first(w, t0, lambda s: serving(s, "v2") >= 1)
         row["canary_ready_s"] = round(ready - t0, 1) if ready else None
+        back = None
         if meta["kind"] == "rollout":
             ab = first(w, t0, lambda s: s.get("rollout", {}).get("abort"))
             row["abort_s"] = round(ab - t0, 1) if ab else None
@@ -76,6 +77,14 @@ def rep_row(d, meta):
                                 "errors": a.get("errors", [])} for a in last]
         full = first(w, t0, lambda s: serving(s, "v2") >= 2 and pods(s, "v1") == 0)
         row["all_v2_s"] = round(full - t0, 1) if full else None
+        # Amendment 4, H5: failed requests started while the rollout moves
+        # pods (from its start to its end: v1 alone again after an abort, or
+        # all v2), on the replay's clock.
+        end = row.get("v1_only_after_ready_s") is not None and back or full
+        if end:
+            lo, hi = t0 - meta["replay_start"], end - meta["replay_start"]
+            row["failed_in_rollout"] = sum(1 for r in reqs if lo <= r["offset"] <= hi
+                                           and (r.get("code") != 200 or r.get("ttft") is None))
         span_w = [s for s in w if s["t"] >= t0]
         row["min_serving"] = min((serving(s, "v1") + serving(s, "v2")) for s in span_w) if span_w else None
     if os.path.exists(wpath):
@@ -155,6 +164,12 @@ def main():
         bad = [r for r in arm_reps if r["failed"]]
         print(f"- H1 ({'holds' if not bad else 'refuted'}): failed requests per rep: "
               + ", ".join(f"{r['arm']} {r['name']} {r['failed']}" for r in arm_reps))
+    if arm_reps:
+        h5 = [r for r in arm_reps if "failed_in_rollout" in r]
+        if h5:
+            print(f"- H5 ({'holds' if all(r['failed_in_rollout'] == 0 for r in h5) else 'refuted'}; amendment 4): "
+                  "failed requests started while the rollout moved pods: "
+                  + ", ".join(f"{r['name']} {r['failed_in_rollout']}" for r in h5))
     bc = [r for _, r in arm_rows("bad-canary")]
     if bc:
         ok = all(r.get("abort_after_ready_s") is not None and r["abort_after_ready_s"] <= 300
