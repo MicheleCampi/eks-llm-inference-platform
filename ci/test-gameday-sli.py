@@ -19,6 +19,8 @@ assert r["retried"] == 1 and math.isclose(r["first_try_availability"], 1 / 2), r
 assert math.isclose(r["avail_budget_used_pct"], 100 * 2 / 6480), r
 # 5 % = 64,800 may be slow or fail.
 assert math.isclose(r["latency_budget_used_pct"], 100 * 3 / 64800), r
+# Latency of the 8 answered requests, nearest rank: p50 the 4th, p95 the 8th.
+assert (r["p50_s"], r["p95_s"]) == (3.8, 19.2), r
 # The window keeps only lines inside [from, to].
 w = m.sli(lines, "2026-11-20T20:00:08Z", "2026-11-20T20:00:14Z")
 assert (w["requests"], w["failed"]) == (4, 1), w
@@ -30,4 +32,4 @@ try:
     raise AssertionError("empty window accepted")
 except SystemExit as e:
     assert "no probe lines" in str(e)
-print("gameday-sli: 5 cases pass")
+print("gameday-sli: 6 cases pass")
