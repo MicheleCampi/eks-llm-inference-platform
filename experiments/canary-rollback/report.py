@@ -19,6 +19,8 @@ SLO_BAD = 0.01  # 99 % objective: error budget = 1 % of requests
 def arm_of(meta):
     if meta["version"] == "none":
         return "baseline"
+    if meta["kind"] == "operator":
+        return "op-bad-rolling" if meta["version"] == "v2-bad" else "op-good-rolling"
     if meta["kind"] == "deployment":
         return "bad-rolling" if meta["version"] == "v2-bad" else "good-rolling"
     return "bad-canary" if meta["version"] == "v2-bad" else "good-canary"
@@ -186,6 +188,24 @@ def main():
         print(f"- H8 ({'holds' if all(r['lost_after_200'] == 0 for r in bc8) else 'refuted'}; amendment 5): "
               "bad-canary requests lost after HTTP 200 without a first token: "
               + ", ".join(f"{r['name']} {r['lost_after_200']}" for r in bc8))
+    op = [r for r in arm_reps if r["arm"].startswith("op-")]
+    if op:
+        h9 = [r for r in op if "failed_in_rollout" in r]
+        print(f"- H9 ({'holds' if h9 and len(h9) == len(op) and all(r['failed_in_rollout'] == 0 for r in h9) else 'refuted'}; amendment 6): "
+              "failed requests started while the operator's rollout moved pods: "
+              + ", ".join(f"{r['name']} {r.get('failed_in_rollout', 'n/a (rollout did not end)')}" for r in op))
+        res = []
+        for d, r in arm_rows("op-good-rolling"):
+            base = [x["budget_span"] for x in jobs_rows(jobs, d) if x["arm"] == "baseline"]
+            b = st.median(base) if base else None
+            res.append((r, r["failed"] == 0 and b is not None and r["budget_span"] is not None and r["budget_span"] <= 1.5 * b, b))
+        if res:
+            print(f"- H10 ({'holds' if all(ok for _, ok, _ in res) else 'refuted'}; amendment 6): " + "; ".join(
+                f"{r['name']} failed {r['failed']}, span budget {fmt(r['budget_span'])} vs 1.5 x baseline {fmt(1.5 * b if b is not None else None)}"
+                for r, _, b in res))
+        rs = [r for r in all_reps if r.get("restarts") is not None]
+        print(f"- H11 ({'not evaluated' if not rs else ('holds' if all(r['restarts'] == 0 for r in rs) else 'refuted')}; amendment 6): "
+              "restarts per rep: " + ", ".join(f"{r['name']} {r.get('restarts', 'n/a')}" for r in all_reps))
     bc = [r for _, r in arm_rows("bad-canary")]
     if bc:
         ok = all(r.get("abort_after_ready_s") is not None and r["abort_after_ready_s"] <= 300

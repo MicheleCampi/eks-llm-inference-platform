@@ -23,6 +23,9 @@ on:
       jobs:
         description: "jobs to run, comma-separated: 1 = good, bad canary, bad rolling; 2 = the reverse order (a job that landed on a runner without AVX-512 is run again alone)"
         default: "1,2"
+      bench:
+        description: "canary = Argo Rollouts and hand-written pods (amendments 1-5); operator = the Deployment of vllm-coldstart-operator (amendment 6)"
+        default: canary
 
 permissions:
   contents: read
@@ -116,10 +119,14 @@ jobs:
       - id: pick
         env:
           JOBS: ${{ inputs.jobs }}
+          BENCH: ${{ inputs.bench }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os
           order = {"1": "good-canary bad-canary bad-rolling", "2": "bad-rolling bad-canary good-canary"}
+          if os.environ["BENCH"] == "operator":  # amendment 6
+              order = {"1": "op-good-rolling op-bad-rolling", "2": "op-bad-rolling op-good-rolling"}
+          assert os.environ["BENCH"] in ("canary", "operator"), os.environ["BENCH"]
           want = [j.strip() for j in os.environ["JOBS"].split(",") if j.strip()]
           assert want and all(j in order for j in want), f"unknown job in {want}"
           print("include=" + json.dumps([{"job": j, "arms": order[j]} for j in want]))
@@ -179,14 +186,18 @@ jobs:
           done
           exit 1
 
-      - name: kind, Argo Rollouts, Prometheus, analysis
+      - name: kind, Argo Rollouts, Prometheus, analysis (and the operator, amendment 6)
+        env:
+          WITH_OPERATOR: ${{ inputs.bench == 'operator' && '1' || '0' }}
         run: HF_CACHE=$HOME/hf-cache bash experiments/canary-rollback/run.sh up vllm
 
       - name: Load the vLLM image into the node
         run: kind load docker-image vllm-cpu-ci:pinned --name canary-rollback
 
       - name: v1 model servers
-        run: bash experiments/canary-rollback/run.sh backend rollout vllm
+        env:
+          KIND_: ${{ inputs.bench == 'operator' && 'operator' || 'rollout' }}
+        run: bash experiments/canary-rollback/run.sh backend "$KIND_" vllm
 
       - name: Calibration on v1 (T and P one at a time, capacity C, analysis bucket)
         run: bash experiments/canary-rollback/run.sh calibrate
@@ -195,18 +206,21 @@ jobs:
         env:
           JOB: ${{ matrix.job }}
           ARMS: ${{ matrix.arms }}
+          BASE: ${{ inputs.bench == 'operator' && 'operator' || 'rollout' }}
         run: |
           r=experiments/canary-rollback/run.sh
-          bash "$r" rep "baseline-$JOB-1" rollout none vllm
+          bash "$r" rep "baseline-$JOB-1" "$BASE" none vllm
           for arm in $ARMS; do
             case "$arm" in
               good-canary) set -- rollout v2-good ;;
               bad-canary) set -- rollout v2-bad ;;
               bad-rolling) set -- deployment v2-bad ;;
+              op-good-rolling) set -- operator v2-good ;;
+              op-bad-rolling) set -- operator v2-bad ;;
             esac
             bash "$r" rep "$arm-$JOB" "$1" "$2" vllm
           done
-          bash "$r" rep "baseline-$JOB-2" rollout none vllm
+          bash "$r" rep "baseline-$JOB-2" "$BASE" none vllm
 
       - name: Report
         if: always()
@@ -219,7 +233,8 @@ jobs:
         timeout-minutes: 3
         run: |
           k="kubectl --request-timeout=20s -n bench"
-          $k get pods,rollout,deploy,analysisrun,rs -o wide || true
+          $k get pods,rollout,deploy,analysisrun,rs,vllmservice,networkpolicy -o wide || true
+          kubectl -n vllm-operator-system logs deploy/vcso-vllm-coldstart-operator --tail=60 || kubectl -n vllm-operator-system logs -l app.kubernetes.io/name=vllm-coldstart-operator --tail=60 || true
           $k logs -l app=model --tail=60 || true
           kubectl -n argo-rollouts logs deploy/argo-rollouts --tail=80 || true
           $k get events --sort-by=.lastTimestamp | tail -60 || true

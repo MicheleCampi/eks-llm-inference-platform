@@ -45,8 +45,10 @@ data:
             namespaces:
               own_namespace: true
         relabel_configs:
-          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
-            regex: "true"
+          # The bench's pods carry the scrape annotation; the operator's pods
+          # (amendment 6) carry its managed-by label instead.
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape, __meta_kubernetes_pod_label_app_kubernetes_io_managed_by]
+            regex: "true;.*|.*;vllm-coldstart-operator"
             action: keep
           - source_labels: [__meta_kubernetes_pod_container_port_number]
             regex: "8000"

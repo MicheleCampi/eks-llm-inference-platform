@@ -3,7 +3,7 @@
 duration ends: pods by version (Ready and not terminating = serving, since
 a terminating pod has left the Service endpoints), the Rollout's phase,
 abort flag and step, and the AnalysisRun phases with their measurements.
-  watch.py NAMESPACE KIND DURATION_S OUT      KIND = rollout | deployment
+  watch.py NAMESPACE KIND DURATION_S OUT      KIND = rollout | deployment | operator
 Runs on the runner with kubectl; standard library only."""
 import json
 import subprocess
@@ -24,7 +24,9 @@ def sample():
     pods = get("pods", "-l", "app=model") or {"items": []}
     by = {}
     for p in pods["items"]:
-        v = p["metadata"]["labels"].get("version", "?")
+        v = p["metadata"]["labels"].get("version") or next(
+            (e.get("value") for c in p["spec"]["containers"] for e in c.get("env", [])
+             if e.get("name") == "MODEL_REVISION_LABEL"), "?")  # operator pods (amendment 6)
         ready = any(c["type"] == "Ready" and c["status"] == "True" for c in p["status"].get("conditions", []))
         term = "deletionTimestamp" in p["metadata"]
         d = by.setdefault(v, {"pods": 0, "serving": 0, "terminating": 0, "restarts": 0})
