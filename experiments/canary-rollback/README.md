@@ -316,3 +316,32 @@ A refuted hypothesis is published as refuted.
      downtime for a good version as shipped, and `--shutdown-timeout` and the
      admission cap are hardening; if one fails, the cause goes to an operator
      release (v0.19.0) with its own test and ADR.
+7. **2026-12-03, before any run under it: the operator's fix (platform-notes
+   D-0193, D-0194; vllm-coldstart-operator v0.19.0, ADR-0029).** Amendment 6
+   refuted H10: v0.18.0's good rollout lost nothing but burned 5.6-6.6 x the
+   baseline's budget through TPOT, its Burstable pods sharing cores 0-3.
+   v0.19.0 adds `spec.cpuPolicy: Exclusive` (CPU limit = request, so the
+   pod is Guaranteed and the static CPU manager gives it its own core) and
+   `--shutdown-timeout 5` on every serving pod (grace 120 s - preStop 110 s
+   - 5 s exit margin).
+   - **What changes, and only this:** `OPERATOR_VERSION` v0.19.0 (chart and
+     image at the tag) and `cpuPolicy: Exclusive` on the `VllmService`
+     (`OPERATOR_CPU_POLICY`, default Exclusive). Everything else is amendment
+     6: `cpu: "1"`, `memory: 6Gi`, the same `extraArgs` and `env` (no
+     `VLLM_CPU_NUM_OF_RESERVED_CPU`, no OpenMP binding set by the bench:
+     the product's defaults), the same two jobs and arms, the same client.
+   - **Pre-registered.**
+     - **H12 (operator good rollout, exclusive cores).** op-good-rolling: 0
+       failed requests in the whole replay and a span budget at most 1.5 x
+       the job's baseline, both jobs (H10 again, now on v0.19.0).
+     - **H9 and H11 again** on v0.19.0: 0 failed requests started while the
+       rollout moves pods; 0 restarts of a model container in every rep.
+     - **H13 (isolation is real).** Every operator pod is QoS `Guaranteed`
+       with a `Cpus_allowed_list` of one core, and the stable and surge pods
+       do not share it (from the per-rep logs). If H13 fails, H12 says
+       nothing about the fix and the run is not valid for it.
+     Recorded, not judged: `--shutdown-timeout 5` in the pods' arguments.
+     If H12 holds, the operator's rolling update is zero downtime for a good
+     version at the baseline's cost, the gap D-0193 named; if it fails with
+     H13 holding, the cause is not the shared cores alone and goes back to
+     the operator with what the records show.

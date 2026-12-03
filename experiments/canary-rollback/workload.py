@@ -141,6 +141,10 @@ if kind == "operator":
         "spec": {
             "model": os.environ["MODEL"], "replicas": REPLICAS, "warmupStrategy": "Eager",
             "image": "vllm-cpu-ci:pinned", "gpu": 0, "cpu": "1", "memory": memory, "healthPath": "/health",
+            # Amendment 7: operator v0.19.0, ADR-0029. Exclusive = CPU limit =
+            # request, a Guaranteed pod on one core of its own (static CPU
+            # manager), the one change from amendment 6.
+            "cpuPolicy": os.environ.get("OPERATOR_CPU_POLICY", "Exclusive"),
             "modelCacheHostPath": "/hf-cache", "extraArgs": args,
             "env": [{"name": "MODEL_REVISION_LABEL", "value": label},
                     {"name": "HF_HUB_OFFLINE", "value": "1"},

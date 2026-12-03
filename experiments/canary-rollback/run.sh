@@ -32,7 +32,7 @@ k() { kubectl -n "$NS" "$@"; }
 TRIGGER_S=${TRIGGER_S:-240}   # rollout started this far into the replay (smoke: shorter)
 export REPLICAS=${REPLICAS:-1}  # stable pods (amendment 5; 2 before it)
 RETRIES=2                       # client retries, the OpenAI SDK default (amendment 5)
-OPERATOR_VERSION=v0.18.0        # amendment 6: the operator's chart and image at this tag
+OPERATOR_VERSION=v0.19.0        # amendment 7 (was v0.18.0, amendment 6): the operator's chart and image at this tag
 TRACE=conv
 ROLLOUTS_VERSION=v1.10.2
 ROLLOUTS_INSTALL_SHA256=b8280994791eaee7eb91c8b84450efcc6e0292fca5aafc18c1b0ebc5d18dbefe
