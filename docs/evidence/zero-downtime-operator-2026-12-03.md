@@ -48,8 +48,8 @@ bad version queues instead).
    preStop is a drain, even with vLLM's `--shutdown-timeout` at 0.
 2. **But a good rollout burns 5.6-6.6 x the baseline's budget, through
    TPOT.** TTFT stays inside its bucket (100 % and 95-100 % per pod), while
-   TPOT p95 rises from 0.12 to 0.16-0.19 s, over P = 0.17 s: 35 and 41 more
-   bad requests than baseline. The pods carry a CPU request and no limit,
+   TPOT p95 rises from 0.12 to 0.16-0.19 s, over P = 0.17 s: 41 and 35 bad
+   requests against 6-7 in the baselines. The pods carry a CPU request and no limit,
    so the static CPU manager pins nothing; the stable pod and the surge pod
    (loading and warming the model, then serving) share the same four cores
    for about 190 s, until the old pod has finished its preStop. In
@@ -60,7 +60,7 @@ bad version queues instead).
    (README, "SLO, analysis and measures"); the cost of this rollout is in
    decode speed.
 4. **The bad version is the same story as the bench's bad-rolling without
-   the valve:** 0 failed, about 97 x the budget, all latency.
+   the valve:** 0 failed, about 100 x the baseline budget, all latency.
 
 ## Consequence for the operator (proposal, not done here)
 
