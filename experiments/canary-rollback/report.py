@@ -3,8 +3,9 @@
 calibration and baselines; since amendment 2 every arm runs in each job) and
 rep, requests failed, error budget burned over the replay and over the span
 from the rollout start, rollout timings and container restarts from the
-watcher, per-pod requests and TTFT fraction from Prometheus; then H1-H4
-against their written thresholds, each comparison inside one job.
+watcher, per-pod requests and TTFT fraction from Prometheus; then H1-H8
+against their written thresholds, each comparison inside one job. Since
+amendment 5: client retries, 503s seen and requests lost after HTTP 200.
 Usage: report.py RESULTS_DIR [RESULTS_DIR ...]   (one directory per job)"""
 import glob
 import json
@@ -54,10 +55,14 @@ def rep_row(d, meta):
     reqs = load_reqs(f"{d}/{meta['name']}.jsonl")
     offset = (meta["trigger"] - meta["replay_start"]) if meta["trigger"] else meta["trigger_s"]
     span = [r for r in reqs if r["offset"] >= offset]
+    n = meta.get("replicas", 2)  # stable pods; 2 before amendment 5
     row = {"name": meta["name"], "arm": arm_of(meta), "requests": len(reqs),
            "failed": sum(1 for r in reqs if r.get("code") != 200 or r.get("ttft") is None),
            "budget": burned(reqs), "budget_span": burned(span), "span_from_s": round(offset, 1),
-           "span_requests": len(span)}
+           "span_requests": len(span),
+           "retried": sum(1 for r in reqs if r.get("attempts")),
+           "rejected_503": sum(c == 503 for r in reqs for c in r.get("retried_after", [])) + sum(1 for r in reqs if r.get("code") == 503),
+           "lost_after_200": sum(1 for r in reqs if (r.get("code") == 200 and r.get("ttft") is None) or r.get("after_200"))}
     wpath = f"{d}/{meta['name']}.watch.jsonl"
     if meta["trigger"] and os.path.exists(wpath):
         w = [json.loads(l) for l in open(wpath)]
@@ -70,12 +75,12 @@ def rep_row(d, meta):
             row["abort_s"] = round(ab - t0, 1) if ab else None
             row["abort_after_ready_s"] = round(ab - ready, 1) if ab and ready else None
             if ab:
-                back = first(w, ab, lambda s: pods(s, "v2") == 0 and serving(s, "v1") >= 2)
+                back = first(w, ab, lambda s: pods(s, "v2") == 0 and serving(s, "v1") >= n)
                 row["v1_only_after_ready_s"] = round(back - ready, 1) if back and ready else None
             last = w[-1].get("analysis", [])
             row["analysis"] = [{"phase": a["phase"], "values": a["values"], "message": a.get("message"),
                                 "errors": a.get("errors", [])} for a in last]
-        full = first(w, t0, lambda s: serving(s, "v2") >= 2 and pods(s, "v1") == 0)
+        full = first(w, t0, lambda s: serving(s, "v2") >= n and pods(s, "v1") == 0)
         row["all_v2_s"] = round(full - t0, 1) if full else None
         # Amendment 4, H5: failed requests started while the rollout moves
         # pods (from its start to its end: v1 alone again after an abort, or
@@ -132,10 +137,10 @@ def main():
         print(f"## {job}\n")
         print(f"T = {c.get('T')} s, P = {c.get('P')} s, C = {c.get('C')} req/s, replay mean {c.get('rate')} req/s; "
               f"analysis bucket T_b = {tb.get('T_b')} s (le=\"{tb.get('le')}\")\n")
-        print("| rep | arm | requests | failed | budget burned (replay) | span from | budget burned (span) | canary Ready | abort | abort after Ready | v1 only after Ready | all v2 | min pods serving | restarts |")
-        print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+        print("| rep | arm | requests | failed | retried | 503 seen | lost after 200 | budget burned (replay) | span from | budget burned (span) | canary Ready | abort | abort after Ready | v1 only after Ready | all v2 | min pods serving | restarts |")
+        print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
         for r in rows:
-            print(f"| {r['name']} | {r['arm']} | {r['requests']} | {r['failed']} | {fmt(r['budget'])} | +{r['span_from_s']} s | "
+            print(f"| {r['name']} | {r['arm']} | {r['requests']} | {r['failed']} | {r['retried']} | {r['rejected_503']} | {r['lost_after_200']} | {fmt(r['budget'])} | +{r['span_from_s']} s | "
                   f"{fmt(r['budget_span'])} | {r.get('canary_ready_s', 'n/a')} s | {r.get('abort_s', 'n/a')} s | "
                   f"{r.get('abort_after_ready_s', 'n/a')} s | {r.get('v1_only_after_ready_s', 'n/a')} s | {r.get('all_v2_s', 'n/a')} s | "
                   f"{r.get('min_serving', 'n/a')} | {r.get('restarts', 'n/a')} |")
@@ -170,6 +175,17 @@ def main():
             print(f"- H5 ({'holds' if all(r['failed_in_rollout'] == 0 for r in h5) else 'refuted'}; amendment 4): "
                   "failed requests started while the rollout moved pods: "
                   + ", ".join(f"{r['name']} {r['failed_in_rollout']}" for r in h5))
+    all_reps = [r for _, (d, rows) in jobs.items() for r in rows]
+    if all_reps:
+        rs = [r for r in all_reps if r.get("restarts") is not None]
+        v7 = "not evaluated" if not rs else ("holds" if all(r["restarts"] == 0 for r in rs) else "refuted")
+        print(f"- H7 ({v7}; amendment 5): "
+              "model container restarts per rep: " + ", ".join(f"{r['name']} {r.get('restarts', 'n/a')}" for r in all_reps))
+    bc8 = [r for _, r in arm_rows("bad-canary")]
+    if bc8:
+        print(f"- H8 ({'holds' if all(r['lost_after_200'] == 0 for r in bc8) else 'refuted'}; amendment 5): "
+              "bad-canary requests lost after HTTP 200 without a first token: "
+              + ", ".join(f"{r['name']} {r['lost_after_200']}" for r in bc8))
     bc = [r for _, r in arm_rows("bad-canary")]
     if bc:
         ok = all(r.get("abort_after_ready_s") is not None and r["abort_after_ready_s"] <= 300

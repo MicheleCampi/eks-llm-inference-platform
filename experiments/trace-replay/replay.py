@@ -30,6 +30,14 @@ tenant assignment; this client sends only NAME's requests (the others are
 skipped, not counted) and its clock starts at the wall-clock second EPOCH, so
 that the clients of the tenants start together. Without them nothing changes.
 
+--retries N (canary-rollback, amendment 5): a request that got a connection
+error, HTTP 429 or a 5xx before any response body is sent again, at most N
+times, with exponential backoff from 0.5 s capped at 8 s and jitter (the
+OpenAI Python SDK's defaults, max_retries=2). A stream that got HTTP 200 is
+never retried. TTFT and e2e are measured from the first attempt; the row
+records the attempts and the status of each failed one. Without the flag
+(default 0) nothing changes.
+
 Output: one JSON line per request ("req") and one summary ("summary").
 """
 import argparse
@@ -68,7 +76,7 @@ def one(url, model, text, gen, tenant=None):
         "stream_options": {"include_usage": True},
     })
     t0 = time.perf_counter()
-    ttft, usage = None, None
+    ttft, usage, resp = None, None, None
     conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=600)
     try:
         headers = {"Content-Type": "application/json"}
@@ -99,7 +107,10 @@ def one(url, model, text, gen, tenant=None):
                 pass
         e2e = time.perf_counter() - t0
     except Exception as exc:  # recorded, not raised: a failed request is a result
-        return {"code": 0, "error": str(exc)[:200], "e2e": time.perf_counter() - t0}
+        r = {"code": 0, "error": str(exc)[:200], "e2e": time.perf_counter() - t0}
+        if resp is not None and resp.status == 200:
+            r["after_200"] = True  # the stream had started: never retried
+        return r
     finally:
         conn.close()
     r = {"code": 200, "ttft": ttft, "e2e": e2e}
@@ -112,6 +123,37 @@ def one(url, model, text, gen, tenant=None):
     if ttft is not None and ct > 1:
         r["tpot"] = (e2e - ttft) / (ct - 1)
     return r
+
+
+def retryable(r):
+    """The SDK's rule: connection error, 429 or 5xx, before any response body."""
+    c = r.get("code")
+    return (c == 0 and not r.get("after_200")) or c == 429 or (c is not None and c >= 500)
+
+
+def with_retries(retries, rnd, fn):
+    t0 = time.perf_counter()
+    tries = []
+    while True:
+        a0 = time.perf_counter() - t0
+        r = fn()
+        if len(tries) >= retries or not retryable(r):
+            break
+        tries.append(r.get("code"))
+        with RND_LOCK:
+            j = rnd.random()
+        time.sleep(min(8.0, 0.5 * 2 ** (len(tries) - 1)) * (1 - 0.25 * j))
+    # Times from the first attempt: a retry costs its latency in the SLI.
+    if r.get("ttft") is not None:
+        r["ttft"] += a0
+    r["e2e"] = time.perf_counter() - t0
+    if tries:
+        r["attempts"] = len(tries) + 1
+        r["retried_after"] = tries
+    return r
+
+
+RND_LOCK = threading.Lock()
 
 
 def pct(xs, p):
@@ -148,6 +190,7 @@ def main():
     ap.add_argument("--tenants", default="")
     ap.add_argument("--only-tenant", default="")
     ap.add_argument("--start-at", type=float, default=0)
+    ap.add_argument("--retries", type=int, default=0)
     a = ap.parse_args()
     rnd = random.Random(a.seed)
 
@@ -184,9 +227,13 @@ def main():
                     break
 
     rows, lock = [], threading.Lock()
+    jrnd = random.Random(a.seed + 2)  # retry jitter, apart from prompts and tenants
 
     def run(i, offset, ctx, gen, sent_at):
-        r = one(a.url, a.model, texts[i], gen, tenants[i])
+        if a.retries:
+            r = with_retries(a.retries, jrnd, lambda: one(a.url, a.model, texts[i], gen, tenants[i]))
+        else:
+            r = one(a.url, a.model, texts[i], gen, tenants[i])
         if tenants[i]:
             r["tenant"] = tenants[i]
         r.update(arm=a.arm, i=i, offset=offset, context=ctx, generated=gen,
@@ -232,6 +279,10 @@ def main():
         "prompt_tokens": sum(r.get("prompt_tokens") or 0 for r in ok),
         "prompt_words": sum(r["context"] for r in ok),
         "dispatch_lag_p99": pct(lags, 99), "wall_s": round(wall, 2),
+        "retried": sum(1 for r in rows if r.get("attempts")),
+        "retried_ok": sum(1 for r in ok if r.get("attempts")),
+        "rejected_503": sum(c == 503 for r in rows for c in r.get("retried_after", [])) + sum(1 for r in rows if r.get("code") == 503),
+        "lost_after_200": sum(1 for r in rows if (r.get("code") == 200 and r.get("ttft") is None) or r.get("after_200")),
         "failures": dict(__import__("collections").Counter(
             f'{r["code"]} {r.get("error", "")}'.strip()[:120] for r in rows if r not in ok)),
     }

@@ -6,7 +6,7 @@
 # calibration, replay.py) and the same Service.
 # Phases, one per command:
 #   bash run.sh up BACKEND                  kind (static CPU manager), Argo Rollouts, Prometheus, analysis
-#   bash run.sh backend KIND BACKEND        fresh v1 workload, 2 pods serving (KIND = rollout | deployment)
+#   bash run.sh backend KIND BACKEND        fresh v1 workload, REPLICAS pods serving (KIND = rollout | deployment)
 #   bash run.sh calibrate                   T, P, C on v1 (trace-replay rules), then tb
 #   bash run.sh tb                          T_b: the analysis bucket, from Prometheus
 #   bash run.sh rep NAME KIND VERSION BACKEND
@@ -30,6 +30,8 @@ k() { kubectl -n "$NS" "$@"; }
 
 # Fixed in README.md; changing one is an amendment.
 TRIGGER_S=${TRIGGER_S:-240}   # rollout started this far into the replay (smoke: shorter)
+export REPLICAS=${REPLICAS:-1}  # stable pods (amendment 5; 2 before it)
+RETRIES=2                       # client retries, the OpenAI SDK default (amendment 5)
 TRACE=conv
 ROLLOUTS_VERSION=v1.10.2
 ROLLOUTS_INSTALL_SHA256=b8280994791eaee7eb91c8b84450efcc6e0292fca5aafc18c1b0ebc5d18dbefe
@@ -128,8 +130,8 @@ backend)
   k delete analysisrun --all --ignore-not-found >/dev/null 2>&1 || true
   k wait --for=delete pod -l app=model --timeout=180s >/dev/null 2>&1 || true
   python3 workload.py "$kind_" v1 "$backend" | k apply -f - >/dev/null
-  s=$(wait_serving 2 v1 900)
-  say "backend $kind_ $backend: 2 v1 pods serving after $s s"
+  s=$(wait_serving "$REPLICAS" v1 900)
+  say "backend $kind_ $backend: $REPLICAS v1 pods serving after $s s"
   for p in $(k get pods -l app=model -o name); do k logs "$p" | grep -m1 'bound to cores' | tee -a "$LOG" || true; done
   ;;
 calibrate)
@@ -182,7 +184,7 @@ rep)
   rm -f "results/$name.watch.jsonl"
   python3 watch.py "$NS" "$kind_" $((replay_s + 180)) "results/$name.watch.jsonl" & wpid=$!
   args=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' /in/replay.py --arm "$name" --url http://model:8000 \
-    --model "${MODEL_NAME:-$MODEL}" --schedule /in/schedule.json --ttft-slo "$T" --tpot-slo "$P")
+    --model "${MODEL_NAME:-$MODEL}" --schedule /in/schedule.json --ttft-slo "$T" --tpot-slo "$P" --retries "$RETRIES")
   k apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
@@ -256,8 +258,8 @@ for r in n:
 print(json.dumps(out))' "$TB_LE" "$t_start" "$(( $(date +%s) ))" >/dev/null
   k wait --for=jsonpath='{.status.phase}'=Succeeded pod/promq --timeout=180s >/dev/null && k logs promq > "results/$name.pods.json" || echo "per-pod query failed"
   k delete pod promq --wait >/dev/null 2>&1 || true
-  printf '{"name": "%s", "kind": "%s", "version": "%s", "replay_start": %s, "trigger": %s, "trigger_s": %s}\n' \
-    "$name" "$kind_" "$version" "$t_start" "$trigger" "$TRIGGER_S" > "results/$name.meta.json"
+  printf '{"name": "%s", "kind": "%s", "version": "%s", "replay_start": %s, "trigger": %s, "trigger_s": %s, "replicas": %s, "retries": %s}\n' \
+    "$name" "$kind_" "$version" "$t_start" "$trigger" "$TRIGGER_S" "$REPLICAS" "$RETRIES" > "results/$name.meta.json"
   grep '"summary"' "results/$name.jsonl" | python3 -c 'import json,sys; s=json.loads(sys.stdin.read())["summary"]; s.pop("meta",None); print(json.dumps(s))' | tee -a "$LOG"
   ;;
 report)

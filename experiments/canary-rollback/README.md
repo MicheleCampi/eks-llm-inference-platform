@@ -214,3 +214,59 @@ A refuted hypothesis is published as refuted.
        guessed.
    Outcome reported either way; a refuted H1 with H5 holding means the
    remaining failures are not the rollout's.
+5. **2026-12-02, after the runs of amendment 4 and before any run under this
+   one: ROADMAP step 7, second part (platform-notes D-0191), set-up, client
+   and two hypotheses.** Amendment 4's evidence
+   (`docs/evidence/zero-downtime-2026-12-02.md`) left two named causes. This
+   amendment acts on both, with standard mechanisms only.
+   - **Memory isolation.** Every restart was memory: `VLLM::Worker` peaked
+     above the 4750Mi limit under load, and a surge or restarting pod could
+     not allocate its KV cache while three pods filled the 15.6 GiB runner.
+     A limit under the measured peak cannot be raised while three pods must
+     fit, so the bench now runs **1 stable replica plus the surge pod**
+     (`maxSurge 1`, `maxUnavailable 0`, as the operator does), each
+     Guaranteed at **6Gi**: two pods take 12 GiB, the rest stays for the
+     control plane, Prometheus, Argo Rollouts and the replayer. The rollout
+     never has fewer serving pods than the stable count (make before break).
+     One replica on a small node is what D-0184 measured as better than two.
+     The canary step is unchanged: `setWeight: 50` with one stable pod gives
+     one canary pod next to it. T, P and C are measured on this set-up
+     (one pod), so they are not comparable with amendment 4's numbers;
+     each job still compares only with its own baselines.
+   - **Bounded admission in the engine.** vLLM v0.34.0 has
+     `--max-num-queued-reqs` (`vllm/config/scheduler.py`): above that many
+     in-flight requests (waiting plus running) the API server answers **HTTP
+     503**, "so the client can retry on another instance", and the check runs
+     **before the response of a stream starts** (`_preflight` in
+     `vllm/entrypoints/generate/base/serving.py`, called first by
+     `create_completion`; read at v0.34.0 on 2026-12-02). The cap is
+     approximate (requests admitted at the same instant may pass it). Every pod, in v1, v2-good and v2-bad, now runs
+     with `--max-num-queued-reqs 8`. Why 8: about twice the per-replica knee
+     measured on 2 cores (D-0181: 4-6), so that it should not bind on v1 at
+     0.6 x C; on v2-bad (one request at a time) it caps the queue that the
+     45 s drain has to empty when the canary is aborted. The 17 requests lost
+     in amendment 4 were HTTP 200 streams with no first token: once the
+     headers are out, no proxy or client can retry safely, so the queue has
+     to be bounded before them. The calibration runs with the valve on, so C
+     is the capacity with it.
+   - **Client retries, the SDK default.** The replayer now retries a request
+     that got a connection error, HTTP 429 or a 5xx before any response body,
+     at most **2 times**, with exponential backoff from 0.5 s capped at 8 s
+     and jitter: the defaults of the OpenAI Python SDK (`max_retries=2`). A
+     stream that got HTTP 200 is never retried, whatever happens after
+     (the SDK does not either). TTFT is measured from the first attempt, so a
+     retry costs its latency in the SLI. A request fails only when every
+     attempt failed. Calibration requests are not retried (step 7's code,
+     unchanged). The report counts retried requests and the 503s seen.
+   - **Pre-registered for this amendment.** H1 to H6 and every threshold are
+     unchanged and judged again (H1 and H5 now with retries, as a client
+     using the SDK sees them). Two more:
+     - **H7 (memory).** 0 restarts of a model container in every rep of both
+       jobs, baselines included. Refuted by one.
+     - **H8 (bounded drain).** In bad-canary, 0 requests lost as HTTP 200
+       without a first token, in both jobs. Refuted by one; if refuted, the
+       queue the valve allows still does not drain in 45 s on that runner,
+       and the report says how many were lost that way.
+   The valve or the retries could hide a slow version from the analysis (fewer
+   requests wait on the canary): H2 and H4 are judged as before and a change
+   is reported, not explained away.

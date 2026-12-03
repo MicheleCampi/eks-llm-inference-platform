@@ -86,13 +86,14 @@ jobs:
         run: |
           python3 - <<'PY'
           import json
+          n = 1  # stable pods since amendment 5 (run.sh REPLICAS)
           def last(arm):
               return [json.loads(l) for l in open(f"results/{arm}/{arm}-1.watch.jsonl")][-1]
           g, b = last("good-canary"), last("bad-canary")
           ga, ba = [a["phase"] for a in g["analysis"]], [a["phase"] for a in b["analysis"]]
           print("good:", ga, g["rollout"], g["versions"]); print("bad:", ba, b["rollout"], b["versions"])
-          assert ga == ["Successful"] and g["versions"].get("v2", {}).get("serving") == 2, "good canary not promoted"
-          assert ba == ["Failed"] and b["rollout"]["abort"] and b["versions"].get("v1", {}).get("serving") == 2, "bad canary not rolled back on a failed analysis"
+          assert ga == ["Successful"] and g["versions"].get("v2", {}).get("serving") == n, "good canary not promoted"
+          assert ba == ["Failed"] and b["rollout"]["abort"] and b["versions"].get("v1", {}).get("serving") == n, "bad canary not rolled back on a failed analysis"
           PY
       - name: Cluster state on failure
         if: failure()
