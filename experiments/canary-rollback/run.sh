@@ -32,7 +32,7 @@ k() { kubectl -n "$NS" "$@"; }
 TRIGGER_S=${TRIGGER_S:-240}   # rollout started this far into the replay (smoke: shorter)
 export REPLICAS=${REPLICAS:-1}  # stable pods (amendment 5; 2 before it)
 RETRIES=2                       # client retries, the OpenAI SDK default (amendment 5)
-OPERATOR_VERSION=v0.18.0        # amendment 6: the operator's chart and image at this tag
+OPERATOR_VERSION=v0.19.0        # amendment 7 (was v0.18.0, amendment 6): the operator's chart and image at this tag
 TRACE=conv
 ROLLOUTS_VERSION=v1.10.2
 ROLLOUTS_INSTALL_SHA256=b8280994791eaee7eb91c8b84450efcc6e0292fca5aafc18c1b0ebc5d18dbefe
@@ -241,8 +241,19 @@ EOF
     say "rep $name: $version applied at +$(python3 -c "print(round($trigger - $t_start, 1))") s"
   fi
   t0=$SECONDS
+  declare -A seen=()
   until [[ "$(k get pod replay -o jsonpath='{.status.phase}')" =~ ^(Succeeded|Failed)$ ]]; do
     [ $((SECONDS - t0)) -lt $((replay_s + 1800)) ] || { echo "replay timed out"; exit 1; }
+    # Amendment 7 (H13): every model pod that runs during the rep, the surge
+    # pod included, once: QoS, the cores its server may run on, and the
+    # vLLM flags the operator wrote.
+    for p in $(k get pods -l app=model --field-selector=status.phase=Running -o name 2>/dev/null); do
+      [ -n "${seen[$p]:-}" ] && continue
+      c=$(k exec "$p" -- grep Cpus_allowed_list /proc/1/status 2>/dev/null | tr -s '\t' ' ') || continue
+      [ -n "$c" ] || continue
+      seen[$p]=1
+      say "rep $name pod $p qos $(k get "$p" -o jsonpath='{.status.qosClass}'), $c, shutdown-timeout $(k get "$p" -o json | python3 -c 'import json,sys; a=json.load(sys.stdin)["spec"]["containers"][0].get("args",[]); print(a[a.index("--shutdown-timeout")+1] if "--shutdown-timeout" in a else "absent")')"
+    done
     sleep 10
   done
   k logs replay > "results/$name.jsonl"
