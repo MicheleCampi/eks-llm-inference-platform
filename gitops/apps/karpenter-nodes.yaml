@@ -37,7 +37,7 @@ spec:
       project: platform
       source:
         repoURL: https://github.com/MicheleCampi/eks-llm-inference-platform
-        targetRevision: v2.4.3
+        targetRevision: v2.5.0
         path: gitops/karpenter
         kustomize:
           patches:
