@@ -345,3 +345,10 @@ A refuted hypothesis is published as refuted.
      version at the baseline's cost, the gap D-0193 named; if it fails with
      H13 holding, the cause is not the shared cores alone and goes back to
      the operator with what the records show.
+     Run 1 (runs 47167114070 and 47167536296, 2026-12-03) logged the pods
+     only at the start of each rep, so the stable pod's cores are recorded
+     but the surge pod's are not: H13 is not shown there. From run 2 the
+     rep also logs, once per model pod that runs during the replay (the
+     surge pod included), its QoS, `Cpus_allowed_list` and the
+     `--shutdown-timeout` value in its arguments. Same protocol otherwise;
+     H13 is judged on run 2, H12, H9 and H11 on both runs.
