@@ -2,7 +2,8 @@
 """Render the model workload of README.md as JSON for kubectl apply.
 
   workload.py KIND VERSION BACKEND
-    KIND     rollout | deployment
+    KIND     rollout | deployment | operator (amendment 6: a VllmService for
+             vllm-coldstart-operator, which writes the Deployment itself)
     VERSION  v1 | v2-good | v2-bad
     BACKEND  vllm | stub
 
@@ -21,7 +22,7 @@ import os
 import sys
 
 kind, version, backend = sys.argv[1:4]
-assert kind in ("rollout", "deployment") and version in ("v1", "v2-good", "v2-bad") and backend in ("vllm", "stub")
+assert kind in ("rollout", "deployment", "operator") and version in ("v1", "v2-good", "v2-bad") and backend in ("vllm", "stub")
 label = "v1" if version == "v1" else "v2"
 REPLICAS = int(os.environ.get("REPLICAS", "1"))  # amendment 5 (before: 2)
 QUEUED = os.environ.get("MAX_NUM_QUEUED_REQS", "8")  # amendment 5
@@ -124,7 +125,29 @@ template = {
 }
 surge = {"maxSurge": 1, "maxUnavailable": 0}  # the operator's (vllm-coldstart-operator v0.18.0)
 
-if kind == "deployment":
+if kind == "operator":
+    # Amendment 6: what a team writes. The operator v0.18.0 adds --enforce-eager
+    # (Eager), the startup and readiness probes, preStop 110 s, grace 120 s,
+    # CPU as a request only, memory request = limit, /dev/shm, its Service
+    # and NetworkPolicy. extraArgs only pin the model and match the bench;
+    # no --shutdown-timeout and no --max-num-queued-reqs (measured as shipped).
+    assert backend == "vllm", "the operator runs `vllm serve`: no stub"
+    args = ["--revision", os.environ["MODEL_REVISION"], "--tokenizer-revision", os.environ["MODEL_REVISION"],
+            "--dtype", "bfloat16", "--max-model-len", "2048", "--kv-cache-memory-bytes", "536870912"]
+    if version == "v2-bad":
+        args += ["--max-num-seqs", "1"]
+    obj = {
+        "apiVersion": "inference.michelecampi.dev/v1alpha1", "kind": "VllmService", "metadata": {"name": "model"},
+        "spec": {
+            "model": os.environ["MODEL"], "replicas": REPLICAS, "warmupStrategy": "Eager",
+            "image": "vllm-cpu-ci:pinned", "gpu": 0, "cpu": "1", "memory": memory, "healthPath": "/health",
+            "modelCacheHostPath": "/hf-cache", "extraArgs": args,
+            "env": [{"name": "MODEL_REVISION_LABEL", "value": label},
+                    {"name": "HF_HUB_OFFLINE", "value": "1"},
+                    {"name": "VLLM_SERVER_DEV_MODE", "value": "1"}],
+        },
+    }
+elif kind == "deployment":
     obj = {
         "apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "model"},
         "spec": {"replicas": REPLICAS, "selector": {"matchLabels": {"app": "model"}},

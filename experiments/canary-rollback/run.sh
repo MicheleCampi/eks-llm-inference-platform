@@ -6,7 +6,7 @@
 # calibration, replay.py) and the same Service.
 # Phases, one per command:
 #   bash run.sh up BACKEND                  kind (static CPU manager), Argo Rollouts, Prometheus, analysis
-#   bash run.sh backend KIND BACKEND        fresh v1 workload, REPLICAS pods serving (KIND = rollout | deployment)
+#   bash run.sh backend KIND BACKEND        fresh v1 workload, REPLICAS pods serving (KIND = rollout | deployment | operator)
 #   bash run.sh calibrate                   T, P, C on v1 (trace-replay rules), then tb
 #   bash run.sh tb                          T_b: the analysis bucket, from Prometheus
 #   bash run.sh rep NAME KIND VERSION BACKEND
@@ -32,6 +32,7 @@ k() { kubectl -n "$NS" "$@"; }
 TRIGGER_S=${TRIGGER_S:-240}   # rollout started this far into the replay (smoke: shorter)
 export REPLICAS=${REPLICAS:-1}  # stable pods (amendment 5; 2 before it)
 RETRIES=2                       # client retries, the OpenAI SDK default (amendment 5)
+OPERATOR_VERSION=v0.18.0        # amendment 6: the operator's chart and image at this tag
 TRACE=conv
 ROLLOUTS_VERSION=v1.10.2
 ROLLOUTS_INSTALL_SHA256=b8280994791eaee7eb91c8b84450efcc6e0292fca5aafc18c1b0ebc5d18dbefe
@@ -56,10 +57,15 @@ diagnose() {
 
 wait_serving() {  # wait_serving N VERSION TIMEOUT_S
   local n=$1 v=$2 t0=$SECONDS
-  until [ "$(k get pods -l app=model,version="$v" -o json | python3 -c '
+  # The version is the pod's label, or for the operator's pods (amendment 6)
+  # the MODEL_REVISION_LABEL of its environment.
+  until [ "$(k get pods -l app=model -o json | python3 -c '
 import json,sys
-print(sum(1 for p in json.load(sys.stdin)["items"] if "deletionTimestamp" not in p["metadata"]
-          and any(c["type"]=="Ready" and c["status"]=="True" for c in p["status"].get("conditions",[]))))')" -ge "$n" ]; do
+def ver(p):
+    return p["metadata"]["labels"].get("version") or next((e.get("value") for c in p["spec"]["containers"]
+        for e in c.get("env", []) if e.get("name") == "MODEL_REVISION_LABEL"), None)
+print(sum(1 for p in json.load(sys.stdin)["items"] if "deletionTimestamp" not in p["metadata"] and ver(p) == sys.argv[1]
+          and any(c["type"]=="Ready" and c["status"]=="True" for c in p["status"].get("conditions",[]))))' "$v")" -ge "$n" ]; do
     # stdout is the caller's result: diagnostics go to stderr. Three restarts
     # of a container is a crash loop, not a slow start.
     [ $((SECONDS - t0)) -lt "$3" ] || { diagnose >&2; return 1; }
@@ -121,18 +127,36 @@ EOF
   k apply -f manifests/analysis.yaml -f ../prefix-routing/manifests/service.yaml >/dev/null
   k rollout status deploy/prometheus --timeout=300s | tee -a "$LOG"
   [ "$backend" = stub ] && k create configmap stub-vllm --from-file=stub_vllm.py --dry-run=client -o yaml | k apply -f - >/dev/null
+  # Amendment 6: the platform's operator, from its chart at the tag, its
+  # NetworkPolicy opened to this namespace (replayer and Prometheus).
+  if [ "${WITH_OPERATOR:-0}" = 1 ]; then
+    rm -rf results/operator-src
+    git clone -q --depth 1 --branch "$OPERATOR_VERSION" https://github.com/MicheleCampi/vllm-coldstart-operator.git results/operator-src
+    helm upgrade -i vcso results/operator-src/chart -n vllm-operator-system --create-namespace \
+      --set example.enabled=false --set networkPolicy.metricsNamespace="$NS" --wait --timeout 10m | tail -3 | tee -a "$LOG"
+    say "operator $OPERATOR_VERSION: $(kubectl -n vllm-operator-system get deploy -o jsonpath='{.items[0].spec.template.spec.containers[0].image}')"
+  fi
   say "up: Argo Rollouts $ROLLOUTS_VERSION, Prometheus, AnalysisTemplate slo-ttft, Service model"
   ;;
 backend)
   kind_=${2:?kind: rollout | deployment}; backend=${3:?backend: vllm | stub}
   k delete rollout model --ignore-not-found --wait >/dev/null 2>&1 || true
+  k delete vllmservice model --ignore-not-found --wait >/dev/null 2>&1 || true
   k delete deployment model --ignore-not-found --wait >/dev/null
   k delete analysisrun --all --ignore-not-found >/dev/null 2>&1 || true
   k wait --for=delete pod -l app=model --timeout=180s >/dev/null 2>&1 || true
+  # The operator owns its own Service named model (amendment 6); the other
+  # kinds use the bench's. Start from neither, then put the right one back.
+  k delete service model --ignore-not-found --wait >/dev/null
+  [ "$kind_" = operator ] || k apply -f ../prefix-routing/manifests/service.yaml >/dev/null
   python3 workload.py "$kind_" v1 "$backend" | k apply -f - >/dev/null
   s=$(wait_serving "$REPLICAS" v1 900)
   say "backend $kind_ $backend: $REPLICAS v1 pods serving after $s s"
   for p in $(k get pods -l app=model -o name); do k logs "$p" | grep -m1 'bound to cores' | tee -a "$LOG" || true; done
+  # QoS class and the cores the server may run on (amendment 6 records them).
+  for p in $(k get pods -l app=model -o name); do
+    say "$p qos $(k get "$p" -o jsonpath='{.status.qosClass}'), $(k exec "$p" -- grep Cpus_allowed_list /proc/1/status 2>/dev/null | tr -s '\t' ' ')"
+  done
   ;;
 calibrate)
   # T, P and C with the rules and code of step 7, on the v1 pods.

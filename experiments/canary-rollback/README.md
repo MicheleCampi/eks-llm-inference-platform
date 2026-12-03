@@ -270,3 +270,49 @@ A refuted hypothesis is published as refuted.
    The valve or the retries could hide a slow version from the analysis (fewer
    requests wait on the canary): H2 and H4 are judged as before and a change
    is reported, not explained away.
+6. **2026-12-03, before any run under it: ROADMAP step 7c (platform-notes
+   D-0191), a new workload kind, the platform's operator.** Amendment 5
+   proved the canary path on hand-written pods. What a team on this platform
+   actually gets is a Deployment written by vllm-coldstart-operator from a
+   `VllmService`. This amendment measures that Deployment's rolling update,
+   unchanged, in the same bench.
+   - **What the operator v0.18.0 writes** (`src/main.rs` at the tag, read
+     2026-12-03): `maxSurge 1`, `maxUnavailable 0`; preStop `sleep` 110 s and
+     grace 120 s on a CPU pod; memory request = limit; **CPU as a request
+     only, no limit** (so the pod is Burstable and the static CPU manager
+     gives it no exclusive core); **no `--shutdown-timeout`** (vLLM v0.34.0
+     default 0: in-flight requests are aborted at SIGTERM, which comes after
+     the 110 s preStop) and **no `--max-num-queued-reqs`**; a startup probe that
+     sends one 16-token completion; its own Service and a default-deny
+     NetworkPolicy. These are measured as shipped: nothing is added through
+     `extraArgs` beyond what pins the model and matches the bench (revision,
+     `--dtype bfloat16`, `--max-model-len 2048`, `--kv-cache-memory-bytes
+     536870912`; `warmupStrategy: Eager` gives `--enforce-eager`).
+   - **Set-up.** The operator is installed from its chart at the tag
+     v0.18.0 (as `experiments/kind-serving` does), with the NetworkPolicy's
+     metrics namespace set to the bench's namespace so that the replayer and
+     Prometheus may reach the pods. The `VllmService` is named `model`, so the
+     operator's Service has the bench's name and selector; 1 replica, `cpu:
+     "1"`, `memory: 6Gi`, as amendment 5. v2-good changes one environment
+     variable, v2-bad adds `--max-num-seqs 1`, through the `VllmService`,
+     which the operator turns into a new pod template. Prometheus also scrapes
+     the operator's pods (they carry no scrape annotation); the version of an
+     operator pod is read from its environment, since the operator sets no
+     `version` label.
+   - **Jobs.** Two jobs, opposite orders, each on one runner after one
+     calibration on the operator's v1 pod: baseline, `op-good-rolling`,
+     `op-bad-rolling`, baseline (job 1) and the reverse (job 2). The client
+     retries as in amendment 5. Runner rules unchanged.
+   - **Pre-registered.**
+     - **H9 (operator drain).** 0 failed requests started while the operator's
+       rollout moves pods, in both arms of both jobs (H5 on the operator).
+     - **H10 (operator good rollout).** op-good-rolling: 0 failed requests in
+       the whole replay and a span budget at most 1.5 x the job's baseline (H4
+       on the operator), both jobs.
+     - **H11 (operator memory).** 0 restarts of a model container in every rep,
+       baselines included.
+     Recorded, not judged: the pods' QoS class and the cores the vLLM process
+     may run on. If H9-H11 hold, the operator's rolling update is zero
+     downtime for a good version as shipped, and `--shutdown-timeout` and the
+     admission cap are hardening; if one fails, the cause goes to an operator
+     release (v0.19.0) with its own test and ADR.
