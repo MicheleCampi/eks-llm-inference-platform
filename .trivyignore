@@ -11,3 +11,11 @@ AWS-0039 exp:2027-05-14
 # limited to var.public_access_cidrs, and tests/public_access_cidrs.tftest.hcl
 # rejects 0.0.0.0/0. A private-only endpoint needs a VPN or bastion (fixed cost).
 AWS-0040 exp:2027-05-14
+
+# AWS-0132 (S3 encrypted with a customer-managed KMS key): the only S3 bucket
+# of this repo is the models bucket (bootstrap/ci-identity/models.tf). It
+# holds open weights, public on the Hugging Face Hub, so a customer key adds
+# no secrecy; it would cost 1 USD/month (BUDGET A-029 is ~0.02 EUR/month,
+# approved for SSE-S3) and need kms:Decrypt for every model pod. SSE-S3,
+# TLS-only policy and blocked public access stay.
+AWS-0132 exp:2027-06-04
