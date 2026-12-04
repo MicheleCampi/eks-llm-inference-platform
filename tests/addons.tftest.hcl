@@ -33,7 +33,7 @@ mock_provider "aws" {
 variables {
   permissions_boundary_arn = "arn:aws:iam::123456789012:policy/eks-llm-boundary"
   cluster_name             = "test"
-  kubernetes_version       = "1.36"
+  kubernetes_version       = "1.37"
   subnet_ids               = ["subnet-a", "subnet-b"]
   public_access_cidrs      = ["203.0.113.0/24"]
 }
@@ -44,7 +44,7 @@ run "pinned_and_ha" {
 
   assert {
     condition = (aws_eks_node_group.default.ami_type == "AL2023_x86_64_STANDARD"
-    && aws_eks_node_group.default.release_version == "1.36.5-20261119")
+    && aws_eks_node_group.default.release_version == "1.37.1-20261119")
     error_message = "node group image must be pinned to the Karpenter AL2023 release"
   }
 

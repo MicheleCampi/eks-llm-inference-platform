@@ -14,9 +14,10 @@ Two releases, both tagged before the session:
   The cluster is created from this tag.
 - **v2.6.0** (Kubernetes 1.37): control plane 1.37, system node group on the
   1.37 AL2023 release, managed add-ons on their 1.37 defaults, Karpenter
-  EC2NodeClass alias on the same AL2023 release, every app on v2.6.0. Its
+  EC2NodeClass alias unchanged (same AL2023 release date), every app on v2.6.0. Its
   values are read from AWS on the morning of the session (section 0b), never
   guessed. Applied in place on the running cluster: that is the upgrade.
+  The model nodes drift as soon as the control plane is on 1.37 (section 0b).
 
 Already checked, 2026-12-03 (no AWS call): EKS supports 1.37 since
 2026-10-01 (AWS docs, release calendar; end of standard support
@@ -43,8 +44,8 @@ matrix), the platform runs 1.15.3. Section 0b confirms 1.37 in eu-west-1.
 
 Windows: **S0** steady state, 10 minutes before the operator update; **R1**
 from the update patch to the rollout complete plus 2 minutes; **U1** from
-the v2.6.0 apply approval to the apply job's end; **D1** from the root app
-on v2.6.0 to both model nodes on 1.37 plus 2 minutes. Probe: one 32-token
+the v2.6.0 apply approval to the apply job's end; **D1** from the control
+plane on 1.37 to both model nodes on 1.37 plus 2 minutes (D1 overlaps U1). Probe: one 32-token
 completion every 2 s through the Service (tests/gameday/probe.yaml).
 
 - **H1 (7L)**: the operator v0.19.0 rolling update under probe loses no
@@ -60,7 +61,7 @@ completion every 2 s through the Service (tests/gameday/probe.yaml).
   when the system nodes roll. Probe gaps (no line for more than 5 s) are
   reported separately and never counted as successes.
 - **H5 (step 15, model nodes)**: Karpenter replaces both model nodes after
-  the alias change one at a time (PDB `minAvailable: 1`): 0 non-200 in D1, at
+  the control plane upgrade (same alias, new 1.37 image) one at a time (PDB `minAvailable: 1`): 0 non-200 in D1, at
   least one Ready replica in every 15-second sample, both nodes end on
   kubelet v1.37.
 - **H6 (gate)**: EKS upgrade insights for 1.37 show no `ERROR` before the
@@ -117,15 +118,20 @@ Expected timeline:
 
 ## 0b. The morning of the session: values of v2.6.0 (read-only)
 
-One read-only command; its output goes in the v2.6.0 pull request:
+One read-only command; its output goes in the v2.6.0 pull request. It checks
+that the add-on versions pinned now are compatible with 1.37, so they stay:
+a new version would need its configuration schema in `ci/schemas/` first.
 
-    aws --region eu-west-1 eks describe-cluster-versions --cluster-versions 1.37 --query 'clusterVersions[].[clusterVersion,versionStatus,releaseDate]' --output text && aws --region eu-west-1 ssm get-parameter --name /aws/service/eks/optimized-ami/1.37/amazon-linux-2023/x86_64/standard/recommended/release_version --query Parameter.Value --output text && for a in vpc-cni metrics-server eks-pod-identity-agent; do echo "$a $(aws --region eu-west-1 eks describe-addon-versions --kubernetes-version 1.37 --addon-name $a --query 'addons[0].addonVersions[?compatibilities[?defaultVersion==`true`]].addonVersion' --output text)"; done
+    aws --region eu-west-1 eks describe-cluster-versions --cluster-versions 1.37 --query 'clusterVersions[].[clusterVersion,versionStatus,releaseDate]' --output text && aws --region eu-west-1 ssm get-parameter --name /aws/service/eks/optimized-ami/1.37/amazon-linux-2023/x86_64/standard/recommended/release_version --query Parameter.Value --output text && for p in vpc-cni:v1.22.4-eksbuild.14 metrics-server:v0.9.1-eksbuild.1 eks-pod-identity-agent:v1.4.1-eksbuild.3; do a=${p%%:*}; v=${p#*:}; echo "$a $v compatibile 1.37: [$(aws --region eu-west-1 eks describe-addon-versions --kubernetes-version 1.37 --addon-name $a --query "addons[0].addonVersions[?addonVersion=='$v'].addonVersion" --output text)]"; done
 
-Expected: `1.37 STANDARD_SUPPORT ...`, a release `1.37.x-YYYYMMDD`, three
-add-on versions. v2.6.0 then changes `main.tf` (`kubernetes_version`),
-`modules/eks/main.tf` (node group `version` from the cluster and
-`release_version`), the three `addon_version`, the alias in both
-EC2NodeClasses (`al2023@vYYYYMMDD`) and every `targetRevision` to v2.6.0.
+Read 2026-12-04 17:59Z: `1.37 STANDARD_SUPPORT 2026-10-01`, release
+`1.37.1-20261119`, the three pinned add-ons compatible with 1.37. v2.6.0
+changes `main.tf` (`kubernetes_version`), the node group (`version` from the
+cluster, `release_version` 1.37.1-20261119) and every `targetRevision`. The
+AL2023 release date is the one already pinned (alias `al2023@v20261119`), so
+the EC2NodeClass does not change: Karpenter resolves the same alias to the
+1.37 image as soon as the control plane is on 1.37, and the model nodes
+drift from that moment, inside U1, not at the root app (section 8).
 Release order: merge v2.5.0, tag; merge v2.6.0, tag; both before the apply.
 
 ## 1-4. Apply v2.5.0, GitOps, Grafana secret (target: apply + 40 min)
@@ -184,12 +190,23 @@ operator pod, on a new node, still on the verified digest):
 
     kubectl -n vllm-operator-system get pods -o wide && kubectl -n vllm-operator-system get pods -o jsonpath='{range .items[*]}{.spec.containers[0].image}{"\n"}{end}'
 
-## 8. Drift of the model nodes (root app by apply + 2 h 10 min)
+## 8. Drift of the model nodes (from the control plane on 1.37)
 
-    cd ~/eks && git checkout v2.6.0 && kubectl apply -f gitops/root-app.yaml && echo "D1 from $(date -u +%FT%TZ)" && for i in $(seq 1 100); do echo "$(date -u +%T) ready=$(kubectl -n inference-test get pods -l app=qwen-0-5b-cpu --no-headers | grep -c ' 1/1 ') $(kubectl get nodes -l platform.michelecampi.dev/pool=general --no-headers | awk '{print $1" "$2" "$5}' | paste -sd' ')"; sleep 15; done
+The alias does not change, so the drift starts when Karpenter sees the
+control plane on 1.37 (during U1), not at the root app. D1 starts at the
+first `cp=1.37 ACTIVE` line of section 7. Start this watch in a second step
+right after that line (Ctrl-C the section 7 loop first; the apply job goes
+on by itself), then put the apps on v2.6.0 (the root app sync is a no-op for
+the nodes):
 
-Ctrl-C when both general nodes show v1.37 and 2 replicas are 1/1. Before
-18:00 UTC on a weekday the drift is held by the NodePool budget (O2):
+    cd ~/eks && echo "D1 watch from $(date -u +%FT%TZ)" && for i in $(seq 1 120); do echo "$(date -u +%T) ready=$(kubectl -n inference-test get pods -l app=qwen-0-5b-cpu --no-headers | grep -c ' 1/1 ') $(kubectl get nodes --no-headers | awk '{print $1" "$2" "$5}' | paste -sd' ')"; sleep 15; done
+
+Ctrl-C when both general nodes and both system nodes show v1.37 and 2
+replicas are 1/1; then, if the clock allows (by apply + 2 h 10 min):
+
+    cd ~/eks && git checkout -q v2.6.0 && kubectl apply -f gitops/root-app.yaml && kubectl -n argocd get applications
+
+Before 18:00 UTC on a weekday the drift is held by the NodePool budget (O2):
 record it and wait only if the clock allows.
 
 ## 9. SLIs, then teardown (from apply + 2 h 30 min at the latest)
