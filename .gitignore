@@ -9,3 +9,4 @@ modules/*/.terraform.lock.hcl
 __pycache__/
 *.pyc
 tests/bootstrap-order/results/
+experiments/weights-s3/results/

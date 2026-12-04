@@ -1,0 +1,45 @@
+name: weights-s3
+
+# Finding F2 of live A-028: the cold start hung on the Hugging Face Hub. The
+# remedy (ROADMAP 9 brought forward): weights staged at a pinned revision in
+# an S3 bucket, read by vLLM with the Run:ai Model Streamer. This proves the
+# serving half on a GitHub-hosted runner, zero cloud cost: an S3-compatible
+# server holds the staged files and the vLLM CPU image of tests/gameday
+# serves s3:// with HF_HUB_OFFLINE=1.
+
+on:
+  pull_request:
+    paths:
+      - experiments/weights-s3/**
+      - tests/gameday/model.yaml
+      - .github/workflows/weights-s3.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weights-s3-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  serve-from-s3:
+    name: vLLM CPU serves s3:// with the Hub off
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Python tools (pinned)
+        run: |
+          python3 -m venv /tmp/w && /tmp/w/bin/pip install -q -r experiments/weights-s3/requirements.txt
+      - name: Stage the pinned revision into the local S3
+        env: {PY: /tmp/w/bin/python}
+        run: bash experiments/weights-s3/run.sh stage
+      - name: Serve from s3://
+        env: {PY: /tmp/w/bin/python}
+        run: bash experiments/weights-s3/run.sh serve
+      - name: vLLM log on failure
+        if: failure()
+        run: docker logs vllm 2>&1 | tail -150 || true
