@@ -142,3 +142,33 @@ run "cost_allocation_tags_active" {
     error_message = "Project and Session must be active cost allocation tags, kept outside the cluster stack"
   }
 }
+
+run "models_bucket_private_encrypted_versioned" {
+  command = plan
+  assert {
+    condition = (aws_s3_bucket_public_access_block.models.block_public_acls && aws_s3_bucket_public_access_block.models.block_public_policy
+      && aws_s3_bucket_public_access_block.models.ignore_public_acls && aws_s3_bucket_public_access_block.models.restrict_public_buckets
+    && aws_s3_bucket_ownership_controls.models.rule[0].object_ownership == "BucketOwnerEnforced")
+    error_message = "the models bucket must block every public access and disable ACLs"
+  }
+  assert {
+    condition     = one(one(aws_s3_bucket_server_side_encryption_configuration.models.rule).apply_server_side_encryption_by_default).sse_algorithm == "AES256" && aws_s3_bucket_versioning.models.versioning_configuration[0].status == "Enabled"
+    error_message = "the models bucket must be encrypted (SSE-S3) and versioned"
+  }
+  assert {
+    condition     = jsondecode(aws_s3_bucket_policy.models.policy).Statement[0].Effect == "Deny" && jsondecode(aws_s3_bucket_policy.models.policy).Statement[0].Condition.Bool["aws:SecureTransport"] == "false"
+    error_message = "the models bucket must deny requests without TLS"
+  }
+}
+
+run "models_stage_writes_only_new_objects" {
+  command = plan
+  assert {
+    condition     = jsondecode(aws_iam_role.models_stage.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:MicheleCampi@215741962/eks-llm-inference-platform@1299498076:environment:models-stage" && !strcontains(aws_iam_role.models_stage.assume_role_policy, "*")
+    error_message = "models-stage trust must be its environment of this repo, immutable subject, no wildcard"
+  }
+  assert {
+    condition     = toset(flatten([for s in jsondecode(aws_iam_role_policy.models_stage.policy).Statement : s.Action])) == toset(["s3:ListBucket", "s3:PutObject", "s3:GetObject", "s3:AbortMultipartUpload"])
+    error_message = "models-stage may list, read and write objects, never delete or change the bucket"
+  }
+}

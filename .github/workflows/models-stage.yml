@@ -1,0 +1,78 @@
+# models-stage: put one Hugging Face model revision into the models bucket
+# (bootstrap/ci-identity/models.tf), where the model pods read it with the
+# Run:ai Model Streamer instead of the Hub (finding F2 of live A-028). Run once
+# per revision, before a live session that serves it. The role can list, read
+# and write objects of that bucket only, from environment models-stage.
+name: models-stage
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Hugging Face model id"
+        required: true
+        default: Qwen/Qwen2.5-0.5B-Instruct
+        type: string
+      revision:
+        description: "Hub revision (branch, tag or commit); staged under its commit sha"
+        required: true
+        # The revision tests/gameday/model.yaml serves (Hub main on 2026-12-04).
+        default: 7ae557604adf67be50417f59c2c2f167def9a775
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: models-stage
+  cancel-in-progress: false
+jobs:
+  stage:
+    name: stage the revision into S3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: models-stage
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      # A secret, so the runner masks it in every log line of the job from the
+      # start, step env headers included (AWS_ROLE_ARN holds the account id).
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+      # Inputs through env, never interpolated into a script.
+      MODEL: ${{ inputs.model }}
+      REVISION: ${{ inputs.revision }}
+      BUCKET: michele-eks-llm-models
+    steps:
+      - name: Account id masked from job start (secret AWS_ACCOUNT_ID)
+        run: |
+          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo "::error::secret AWS_ACCOUNT_ID missing or not 12 digits: AWS_ROLE_ARN would print the account id in the log"; exit 1; }
+      - name: Inputs are a model id and a revision name
+        run: |
+          [[ "$MODEL" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "::error::model must be owner/name"; exit 1; }
+          [[ "$REVISION" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::revision must be a branch, tag or commit"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Python tools (pinned)
+        run: python3 -m venv /tmp/w && /tmp/w/bin/pip install -q -r scripts/stage-model.requirements.txt
+      - name: GitHub OIDC token for AWS STS
+        run: |
+          curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value > "$RUNNER_TEMP/web-identity-token"
+          test -s "$RUNNER_TEMP/web-identity-token"
+          echo "AWS_WEB_IDENTITY_TOKEN_FILE=$RUNNER_TEMP/web-identity-token" >> "$GITHUB_ENV"
+      - name: Stage
+        env:
+          AWS_ROLE_ARN: ${{ vars.AWS_MODELS_STAGE_ROLE_ARN }}
+          AWS_ROLE_SESSION_NAME: gha-models-stage-${{ github.run_id }}
+          AWS_REGION: eu-west-1
+          AWS_DEFAULT_REGION: eu-west-1
+        run: |
+          acct=$(aws sts get-caller-identity --query Account --output text)
+          echo "::add-mask::$acct"
+          [ "$acct" = "$AWS_ACCOUNT_ID" ] || { echo "::error::secret AWS_ACCOUNT_ID is not the account of AWS_ROLE_ARN: masking would miss it"; exit 1; }
+          /tmp/w/bin/python -I scripts/stage-model.py "$MODEL" "$REVISION" "$BUCKET" "$RUNNER_TEMP/staged"
+          {
+            echo "## Staged"
+            echo '```json'
+            cat "$RUNNER_TEMP/staged/staged.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

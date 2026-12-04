@@ -35,22 +35,7 @@ stage() {
     server -ip=127.0.0.1 -dir=/data -s3 -s3.port=8333 -s3.config=/etc/s3.json > /dev/null
   for i in $(seq 1 60); do [ "$(curl -s -o /dev/null -w '%{http_code}' "$S3" || true)" != 000 ] && break; sleep 2; done
   sleep 5
-  "$PY" -I - "$MODEL" "$REVISION" "$BUCKET" "$S3" "$OUT" <<'PY'
-import sys, os, json, boto3
-from huggingface_hub import snapshot_download, HfApi
-model, rev, bucket, endpoint, out = sys.argv[1:]
-sha = HfApi().model_info(model, revision=rev).sha
-d = snapshot_download(model, revision=sha, allow_patterns=["*.json", "*.safetensors", "*.txt", "*.model"])
-s3 = boto3.client("s3", endpoint_url=endpoint)
-s3.create_bucket(Bucket=bucket, CreateBucketConfiguration={"LocationConstraint": "eu-west-1"})
-prefix = f"{model.lower().replace('/', '--')}/{sha}"
-files = []
-for f in sorted(os.listdir(d)):
-    p = os.path.join(d, f)
-    s3.upload_file(p, bucket, f"{prefix}/{f}"); files.append((f, os.path.getsize(p)))
-json.dump({"model": model, "revision": sha, "uri": f"s3://{bucket}/{prefix}", "files": files}, open(f"{out}/staged.json", "w"), indent=1)
-print(f"staged {model}@{sha} to s3://{bucket}/{prefix}: {len(files)} files, {sum(s for _, s in files)/1e9:.2f} GB")
-PY
+  "$PY" -I scripts/stage-model.py "$MODEL" "$REVISION" "$BUCKET" "$OUT" --endpoint "$S3" --create-bucket
 }
 
 # On failure the traceback hides the cause: show the streamer's own lines and
