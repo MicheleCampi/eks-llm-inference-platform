@@ -88,9 +88,12 @@ resource "aws_eks_node_group" "default" {
   subnet_ids      = var.subnet_ids
   instance_types  = var.node_instance_types
   # Pinned image, the same AL2023 release as the Karpenter EC2NodeClass
-  # (SSM recommended/release_version for 1.36, read 2026-11-22).
+  # (SSM recommended/release_version for 1.37 in eu-west-1, read 2026-12-04).
+  # The node group follows the control plane: an upgrade (v2.6.0, 1.37) updates
+  # the cluster first, then rolls these nodes to the release below.
+  version         = aws_eks_cluster.this.version
   ami_type        = "AL2023_x86_64_STANDARD"
-  release_version = "1.36.5-20261119"
+  release_version = "1.37.1-20261119"
 
   # Pool "system": platform controllers (Argo CD, Karpenter itself, ESO,
   # Kyverno, Alloy, the operator) on stable On-Demand capacity that Karpenter

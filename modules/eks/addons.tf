@@ -7,7 +7,7 @@
 resource "aws_eks_addon" "metrics_server" {
   cluster_name  = aws_eks_cluster.this.name
   addon_name    = "metrics-server"
-  addon_version = "v0.9.1-eksbuild.1" # default for 1.36, describe-addon-versions 2026-11-14
+  addon_version = "v0.9.1-eksbuild.1" # default for 1.36 (2026-11-14), compatible with 1.37 (eu-west-1, 2026-12-04)
 
   # Validated in CI against the AWS schema (ci/addon-config.py).
   configuration_values = jsonencode(jsondecode(file("${path.module}/addons/metrics-server.json")))
@@ -21,7 +21,7 @@ resource "aws_eks_addon" "metrics_server" {
 resource "aws_eks_addon" "vpc_cni" {
   cluster_name                = aws_eks_cluster.this.name
   addon_name                  = "vpc-cni"
-  addon_version               = "v1.22.4-eksbuild.14" # default for 1.36, describe-addon-versions 2026-11-14
+  addon_version               = "v1.22.4-eksbuild.14" # default for 1.36 (2026-11-14), compatible with 1.37 (eu-west-1, 2026-12-04)
   resolve_conflicts_on_create = "OVERWRITE"
   configuration_values        = jsonencode(jsondecode(file("${path.module}/addons/vpc-cni.json")))
 }
