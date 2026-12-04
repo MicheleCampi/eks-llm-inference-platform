@@ -13,8 +13,13 @@ locals {
   models_stage_subject = "repo:MicheleCampi@215741962/eks-llm-inference-platform@1299498076:environment:models-stage"
 }
 
+# prevent_destroy: removing the weights takes an edit in Git first (end of
+# project: remove it, empty every version, destroy; BUDGET entry A-029).
 resource "aws_s3_bucket" "models" {
   bucket = local.models_bucket
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_s3_bucket_ownership_controls" "models" {
