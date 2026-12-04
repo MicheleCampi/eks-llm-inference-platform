@@ -97,6 +97,14 @@ patches:
             hs.status = obj.status.health.status
             if obj.status.health.message ~= nil then hs.message = obj.status.health.message end
           end
+          -- Fail closed: an app whose source Argo CD cannot resolve (a tag
+          -- not pushed, a repo error) has no resources and reports Healthy;
+          -- the next wave must not start on it (found by bootstrap-order on
+          -- the v2.7.0 prep, policies pinned to a tag not pushed yet).
+          if obj.status ~= nil and obj.status.sync ~= nil and obj.status.sync.status == "Unknown" then
+            hs.status = "Progressing"
+            hs.message = "source not resolved (sync status Unknown)"
+          end
           return hs
         resource.customizations.health.policies.kyverno.io_ImageValidatingPolicy: |
           hs = {status = "Progressing", message = "waiting for Kyverno to compile the policy"}

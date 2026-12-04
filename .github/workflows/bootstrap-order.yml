@@ -16,6 +16,10 @@ on:
       - gitops/policies/verify-operator-provenance.yaml
       - tests/bootstrap-order/**
       - .github/workflows/bootstrap-order.yml
+  # The full order on the release itself: on a prep PR the pinned tag does
+  # not exist yet and the fix job checks only fail-closed.
+  push:
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
