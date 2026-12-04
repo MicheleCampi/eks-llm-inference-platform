@@ -31,7 +31,13 @@ metadata:
   name: qwen-0-5b-cpu
   namespace: inference-test
 spec:
-  model: Qwen/Qwen2.5-0.5B-Instruct
+  # Weights from the models bucket at a pinned Hub revision, read with the
+  # Run:ai Model Streamer; the Hub is switched off (HF_HUB_OFFLINE). Live
+  # A-028 stopped here: both replicas hung on the Hub download (finding F2).
+  # Stage the revision first: workflow models-stage. Credentials come from
+  # EKS Pod Identity (modules/eks/models.tf); experiments/weights-s3 proves
+  # the same serve on a runner. --served-model-name keeps the API model id.
+  model: s3://michele-eks-llm-models/qwen--qwen2.5-0.5b-instruct/7ae557604adf67be50417f59c2c2f167def9a775
   replicas: 2
   # One replica per zone, enforced (operator v0.15.0): a replacement stays
   # Pending until Karpenter launches a node in the zone that lacks one, On-Demand
@@ -44,9 +50,15 @@ spec:
   cpu: "1"
   memory: 6Gi
   healthPath: /health
-  extraArgs: ["--max-model-len", "2048", "--dtype", "bfloat16"]
+  extraArgs: ["--load-format", "runai_streamer", "--served-model-name", "Qwen/Qwen2.5-0.5B-Instruct", "--max-model-len", "2048", "--dtype", "bfloat16"]
   # 1 GiB of KV cache (live #3 OOM at the 4 GiB default). Removing it is
   # scenario S2.
   env:
     - name: VLLM_CPU_KVCACHE_SPACE
       value: "1"
+    - name: HF_HUB_OFFLINE
+      value: "1"
+    - name: AWS_REGION
+      value: eu-west-1
+    - name: AWS_DEFAULT_REGION
+      value: eu-west-1

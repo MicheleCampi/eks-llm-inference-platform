@@ -11,6 +11,7 @@ on:
   pull_request:
     paths:
       - experiments/weights-s3/**
+      - scripts/stage-model.*
       - tests/gameday/model.yaml
       - .github/workflows/weights-s3.yml
   workflow_dispatch:
@@ -33,7 +34,7 @@ jobs:
           persist-credentials: false
       - name: Python tools (pinned)
         run: |
-          python3 -m venv /tmp/w && /tmp/w/bin/pip install -q -r experiments/weights-s3/requirements.txt
+          python3 -m venv /tmp/w && /tmp/w/bin/pip install -q -r scripts/stage-model.requirements.txt
       - name: Stage the pinned revision into the local S3
         env: {PY: /tmp/w/bin/python}
         run: bash experiments/weights-s3/run.sh stage

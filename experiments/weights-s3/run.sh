@@ -35,22 +35,7 @@ stage() {
     server -ip=127.0.0.1 -dir=/data -s3 -s3.port=8333 -s3.config=/etc/s3.json > /dev/null
   for i in $(seq 1 60); do [ "$(curl -s -o /dev/null -w '%{http_code}' "$S3" || true)" != 000 ] && break; sleep 2; done
   sleep 5
-  "$PY" -I - "$MODEL" "$REVISION" "$BUCKET" "$S3" "$OUT" <<'PY'
-import sys, os, json, boto3
-from huggingface_hub import snapshot_download, HfApi
-model, rev, bucket, endpoint, out = sys.argv[1:]
-sha = HfApi().model_info(model, revision=rev).sha
-d = snapshot_download(model, revision=sha, allow_patterns=["*.json", "*.safetensors", "*.txt", "*.model"])
-s3 = boto3.client("s3", endpoint_url=endpoint)
-s3.create_bucket(Bucket=bucket, CreateBucketConfiguration={"LocationConstraint": "eu-west-1"})
-prefix = f"{model.lower().replace('/', '--')}/{sha}"
-files = []
-for f in sorted(os.listdir(d)):
-    p = os.path.join(d, f)
-    s3.upload_file(p, bucket, f"{prefix}/{f}"); files.append((f, os.path.getsize(p)))
-json.dump({"model": model, "revision": sha, "uri": f"s3://{bucket}/{prefix}", "files": files}, open(f"{out}/staged.json", "w"), indent=1)
-print(f"staged {model}@{sha} to s3://{bucket}/{prefix}: {len(files)} files, {sum(s for _, s in files)/1e9:.2f} GB")
-PY
+  "$PY" -I scripts/stage-model.py "$MODEL" "$REVISION" "$BUCKET" "$OUT" --endpoint "$S3" --create-bucket
 }
 
 # On failure the traceback hides the cause: show the streamer's own lines and
@@ -86,12 +71,20 @@ serve() {
   code=$(curl -s -o "$OUT/completion.json" -w '%{http_code}' http://127.0.0.1:8000/v1/completions -H 'Content-Type: application/json' \
     -d "{\"model\":\"$MODEL\",\"prompt\":\"Kubernetes is\",\"max_tokens\":16}")
   { echo "| item | value |"; echo "|---|---|"
+    echo "| runner CPU | $(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1), $(nproc) vCPU, $(free -g | awk '/^Mem:/{print $2}') GiB |"
     echo "| image | \`$IMAGE\` |"
     echo "| source | \`$uri\` (HF_HUB_OFFLINE=1) |"
     echo "| start to /health | $((t1 - t0)) s |"
     echo "| completion | HTTP $code |"; } | tee "$OUT/result.md"
   [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$OUT/result.md" >> "$GITHUB_STEP_SUMMARY"
-  [ "$code" = 200 ] && echo "PASS: served from S3 with the Hub off" || { echo "FAIL: completion HTTP $code"; return 1; }
+  [ "$code" = 200 ] && echo "PASS: served from S3 with the Hub off" || {
+    # CI run 47413081808: weights loaded and /health up, then the worker died
+    # on the first request (exit code None). Record what can tell why.
+    echo "--- container state: $(docker inspect -f 'OOMKilled={{.State.OOMKilled}} running={{.State.Running}} exit={{.State.ExitCode}}' vllm)"
+    echo "--- memory"; free -m
+    echo "--- CPU flags (avx512*, amx*)"; grep -m1 -oE 'avx512[a-z_0-9]*|amx[a-z_0-9]*' /proc/cpuinfo | sort -u | paste -sd' ' || true
+    docker logs vllm 2>&1 | grep -iE "warn|error|signal|killed|isa|cpu" | grep -v DEBUG | head -40
+    echo "FAIL: completion HTTP $code"; return 1; }
 }
 
 "$1"

@@ -90,3 +90,15 @@ variable "control_plane_log_retention_days" {
     error_message = "control_plane_log_retention_days must be a CloudWatch Logs retention value (1 to 365 days)."
   }
 }
+
+variable "models_bucket" {
+  description = "S3 bucket with the model weights (bootstrap/ci-identity/models.tf). Model pods may only read it."
+  type        = string
+  default     = "michele-eks-llm-models"
+}
+
+variable "models_namespace" {
+  description = "Namespace whose default service account reads the models bucket (the VllmService namespace)."
+  type        = string
+  default     = "inference-test"
+}
