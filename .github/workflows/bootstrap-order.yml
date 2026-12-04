@@ -1,0 +1,72 @@
+name: bootstrap-order
+
+# Finding F1 of live A-028: on a new cluster the operator was admitted before
+# Kyverno and its provenance policy, and ran unverified. This bootstraps the
+# platform from Git on kind (Argo CD, projects, root app; zero cloud cost) and
+# checks that the operator pod is created after the policy is ready and runs
+# on the verified digest. The control job bootstraps without the argocd-cm
+# health checks, as A-028 did, and only records what it sees.
+
+on:
+  pull_request:
+    paths:
+      - gitops/argocd/**
+      - gitops/apps/**
+      - gitops/root-app.yaml
+      - gitops/policies/verify-operator-provenance.yaml
+      - tests/bootstrap-order/**
+      - .github/workflows/bootstrap-order.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bootstrap-order-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KIND_VERSION: v0.33.0
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+
+jobs:
+  bootstrap:
+    name: bootstrap order (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [fix, control]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned tools (inference-platform-ci; kind by SHA-256)
+        run: |
+          bash ci/install-tools.sh > /dev/null
+          echo "$PWD/.ci-bin" >> "$GITHUB_PATH"
+          curl -fsSLo /tmp/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          echo "$KIND_SHA256  /tmp/kind" | sha256sum -c -
+          sudo install /tmp/kind /usr/local/bin/kind
+      - name: kind, Argo CD, root app
+        env:
+          # The commit Argo CD fetches: the pull request's head, which is on
+          # GitHub (the merge commit of the checkout is not).
+          REV: ${{ github.event.pull_request.head.sha || github.sha }}
+          PY: ${{ github.workspace }}/.ci-bin/venv/bin/python
+          MODE: ${{ matrix.mode }}
+        run: bash tests/bootstrap-order/run.sh up "$MODE"
+      - name: Order of admission
+        env:
+          REV: ${{ github.event.pull_request.head.sha || github.sha }}
+          MODE: ${{ matrix.mode }}
+        run: bash tests/bootstrap-order/run.sh check "$MODE"
+      - name: Cluster state on failure
+        if: failure()
+        timeout-minutes: 3
+        run: |
+          kubectl -n argocd get applications -o wide || true
+          kubectl get imagevalidatingpolicies.policies.kyverno.io -o yaml || true
+          kubectl -n argocd logs statefulset/argocd-application-controller --tail=150 || true
+          kubectl get pods -A -o wide || true

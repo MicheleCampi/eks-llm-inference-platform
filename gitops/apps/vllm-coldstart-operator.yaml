@@ -3,6 +3,10 @@ kind: Application
 metadata:
   name: vllm-coldstart-operator
   namespace: argocd
+  annotations:
+    # After kyverno (-3) and policies (-2): its pod must go through the
+    # provenance policy (live A-028, finding F1; argocd-cm health checks).
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   project: platform
   source:

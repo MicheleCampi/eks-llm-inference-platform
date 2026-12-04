@@ -8,3 +8,4 @@ crash.log
 modules/*/.terraform.lock.hcl
 __pycache__/
 *.pyc
+tests/bootstrap-order/results/
