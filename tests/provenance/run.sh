@@ -25,6 +25,13 @@ up() {
   helm pull kyverno --repo https://kyverno.github.io/kyverno/ --version "$KYVERNO_CHART_VERSION" -d "$OUT"
   echo "$KYVERNO_CHART_SHA256  $OUT/kyverno-$KYVERNO_CHART_VERSION.tgz" | sha256sum -c -
   helm upgrade -i kyverno "$OUT/kyverno-$KYVERNO_CHART_VERSION.tgz" -n kyverno --create-namespace --wait --timeout 10m
+  # helm --wait returns when the pods are Ready, before Kyverno has written
+  # its webhook TLS secret: the policy webhook refuses connections for a few
+  # seconds (CI run 47407421260). Retry the apply until the webhook answers.
+  for i in $(seq 1 36); do
+    k apply -f "$POLICY" && return 0
+    sleep 5
+  done
   k apply -f "$POLICY"
 }
 

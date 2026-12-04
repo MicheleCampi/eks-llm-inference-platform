@@ -47,7 +47,14 @@ print(yaml.safe_dump_all(docs))' > "$OUT/argocd.yaml"
     k apply -k gitops/argocd --server-side > /dev/null
     rev=$REV
   fi
-  k wait --for=condition=Established crd/applications.argoproj.io crd/appprojects.argoproj.io --timeout=120s
+  # Right after a server-side apply the CRDs may have no status yet, and
+  # `kubectl wait --for=condition` errors out instead of waiting (CI run
+  # 47407421427): wait for the condition in a loop.
+  for i in $(seq 1 60); do
+    k wait --for=condition=Established crd/applications.argoproj.io crd/appprojects.argoproj.io --timeout=5s >/dev/null 2>&1 && break
+    sleep 2
+  done
+  k wait --for=condition=Established crd/applications.argoproj.io crd/appprojects.argoproj.io --timeout=10s
   k -n argocd rollout status deploy/argocd-repo-server --timeout=300s
   k -n argocd rollout status statefulset/argocd-application-controller --timeout=300s
   k apply -f gitops/apps/projects.yaml
