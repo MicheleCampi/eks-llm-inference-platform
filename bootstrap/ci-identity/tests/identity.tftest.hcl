@@ -144,7 +144,8 @@ run "cost_allocation_tags_active" {
 }
 
 run "models_bucket_private_encrypted_versioned" {
-  command = plan
+  # apply on the mock provider: the policies embed the bucket ARN, unknown at plan.
+  command = apply
   assert {
     condition = (aws_s3_bucket_public_access_block.models.block_public_acls && aws_s3_bucket_public_access_block.models.block_public_policy
       && aws_s3_bucket_public_access_block.models.ignore_public_acls && aws_s3_bucket_public_access_block.models.restrict_public_buckets
@@ -162,7 +163,8 @@ run "models_bucket_private_encrypted_versioned" {
 }
 
 run "models_stage_writes_only_new_objects" {
-  command = plan
+  # apply on the mock provider: the policies embed the bucket ARN, unknown at plan.
+  command = apply
   assert {
     condition     = jsondecode(aws_iam_role.models_stage.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:MicheleCampi@215741962/eks-llm-inference-platform@1299498076:environment:models-stage" && !strcontains(aws_iam_role.models_stage.assume_role_policy, "*")
     error_message = "models-stage trust must be its environment of this repo, immutable subject, no wildcard"
