@@ -12,6 +12,10 @@
 #  - every Deployment and StatefulSet on pool system with the
 #    CriticalAddonsOnly toleration: that node group is tainted so only
 #    platform controllers run there (modules/eks/main.tf, game day #1 S3).
+#  - health checks for Application and ImageValidatingPolicy in argocd-cm, so
+#    sync waves wait for readiness, not only creation (live A-028, finding F1:
+#    the operator was admitted before Kyverno and its provenance policy
+#    existed, and ran unverified). Proven by tests/bootstrap-order/run.sh.
 # Apply: kubectl apply -k gitops/argocd --server-side
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -76,3 +80,28 @@ patches:
       apiVersion: networking.k8s.io/v1
       kind: NetworkPolicy
       metadata: {name: argocd-dex-server-network-policy}
+  # Finding F1 (live A-028): without a health check Argo CD reports a child
+  # Application Healthy as soon as it exists, so the root app's waves
+  # (kyverno -3, policies -2, operator -1) only order creation. With these,
+  # a wave starts when the previous one is Healthy: Kyverno running, then the
+  # provenance policy compiled by Kyverno (status.conditionStatus.ready),
+  # then the operator, whose pod is admitted through the policy.
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: argocd-cm}
+      data:
+        resource.customizations.health.argoproj.io_Application: |
+          hs = {status = "Progressing", message = ""}
+          if obj.status ~= nil and obj.status.health ~= nil then
+            hs.status = obj.status.health.status
+            if obj.status.health.message ~= nil then hs.message = obj.status.health.message end
+          end
+          return hs
+        resource.customizations.health.policies.kyverno.io_ImageValidatingPolicy: |
+          hs = {status = "Progressing", message = "waiting for Kyverno to compile the policy"}
+          if obj.status ~= nil and obj.status.conditionStatus ~= nil and obj.status.conditionStatus.ready == true then
+            hs.status = "Healthy"
+            hs.message = "ready"
+          end
+          return hs
