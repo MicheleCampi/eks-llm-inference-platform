@@ -71,12 +71,20 @@ serve() {
   code=$(curl -s -o "$OUT/completion.json" -w '%{http_code}' http://127.0.0.1:8000/v1/completions -H 'Content-Type: application/json' \
     -d "{\"model\":\"$MODEL\",\"prompt\":\"Kubernetes is\",\"max_tokens\":16}")
   { echo "| item | value |"; echo "|---|---|"
+    echo "| runner CPU | $(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1), $(nproc) vCPU, $(free -g | awk '/^Mem:/{print $2}') GiB |"
     echo "| image | \`$IMAGE\` |"
     echo "| source | \`$uri\` (HF_HUB_OFFLINE=1) |"
     echo "| start to /health | $((t1 - t0)) s |"
     echo "| completion | HTTP $code |"; } | tee "$OUT/result.md"
   [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$OUT/result.md" >> "$GITHUB_STEP_SUMMARY"
-  [ "$code" = 200 ] && echo "PASS: served from S3 with the Hub off" || { echo "FAIL: completion HTTP $code"; return 1; }
+  [ "$code" = 200 ] && echo "PASS: served from S3 with the Hub off" || {
+    # CI run 47413081808: weights loaded and /health up, then the worker died
+    # on the first request (exit code None). Record what can tell why.
+    echo "--- container state: $(docker inspect -f 'OOMKilled={{.State.OOMKilled}} running={{.State.Running}} exit={{.State.ExitCode}}' vllm)"
+    echo "--- memory"; free -m
+    echo "--- CPU flags (avx512*, amx*)"; grep -m1 -oE 'avx512[a-z_0-9]*|amx[a-z_0-9]*' /proc/cpuinfo | sort -u | paste -sd' ' || true
+    docker logs vllm 2>&1 | grep -iE "warn|error|signal|killed|isa|cpu" | grep -v DEBUG | head -40
+    echo "FAIL: completion HTTP $code"; return 1; }
 }
 
 "$1"
