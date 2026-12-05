@@ -1,5 +1,6 @@
 # Cluster state for require-pdb (kyverno apply --context-file): the
-# PodDisruptionBudgets of tests/live/inflate.yaml and tests/gameday/model.yaml,
+# PodDisruptionBudgets of tests/live/inflate.yaml, tests/gameday/model.yaml
+# and tests/gameday/probe.yaml,
 # as the API server returns them.
 apiVersion: cli.kyverno.io/v1alpha1
 kind: Context
@@ -24,6 +25,15 @@ spec:
       spec:
         minAvailable: 1
         selector: {matchLabels: {app: qwen-0-5b-cpu}}
+    # Live A-030 finding F3: the PDB of tests/gameday/probe.yaml (2 probes).
+    - apiVersion: policy/v1
+      kind: PodDisruptionBudget
+      metadata:
+        name: probe
+        namespace: inference-test
+      spec:
+        minAvailable: 1
+        selector: {matchLabels: {app: probe}}
     # Live A-025: the PDB of experiments/prefix-routing/eks/model.yaml.
     - apiVersion: policy/v1
       kind: PodDisruptionBudget

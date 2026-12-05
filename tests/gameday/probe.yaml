@@ -1,5 +1,5 @@
 # Game day #1 (docs/gameday/README.md, section 3): the SLI measured from the
-# user's side. One 32-token completion every 2 s through the Service the
+# user's side. 32-token completions through the Service the
 # operator creates; one JSON line per request on stdout:
 #   {"t":"<UTC>","code":<HTTP code, 0 if no answer>,"s":<seconds>,"tries":<1|2>,"first":<code of try 1>}
 # The client label is the one the operator's NetworkPolicy admits.
@@ -12,15 +12,44 @@
 # 19:36:13. "first" keeps what the server side did: scripts/gameday-sli.py
 # reports the user's availability and the first-try one.
 # $$( is the Kubernetes escape for a literal $( in args.
+# Two probes since live A-030 (finding F3): the in-place upgrade rolls the
+# system node group too, and the single probe was evicted for 68 s, so
+# nothing measured the Service then. Two replicas on different nodes
+# (required anti-affinity) and a PDB minAvailable 1 keep one probing through
+# a drain; a merged-stream gap over 15 s is reported by gameday-sli.py as a
+# measurement gap. Each waits 9.5 s after an answer (was 2 s with one probe),
+# so the total rate stays about one request every 7.5 s; each line carries
+# the pod name ("p"). The two loops can overlap, so a replica sometimes
+# serves 2 requests at once: compare windows of the same session, not
+# latencies across sessions with one probe.
+# Warm-up (live A-030: the first request of each new probe pod never
+# connected): before the measured loop, the probe polls /health until it
+# answers and writes one {"warmup":<s>,"tries":<n>} line. Most likely cause,
+# not proven: the model pods' ingress NetworkPolicy admits the client by
+# label, and the VPC CNI policy agent allows a new client pod's IP a moment
+# after the pod starts (aws/aws-network-policy-agent#245), so its first SYN
+# is dropped. The warm-up keeps the probe's own start out of the SLI and
+# measures that window in each session.
 # Applied by hand after the model is Ready, deleted before destroy, like
-# tests/live/inflate.yaml. Logs: kubectl -n inference-test logs deploy/probe --tail=-1
+# tests/live/inflate.yaml. Logs (both pods):
+#   kubectl -n inference-test logs -l app=probe --tail=-1
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: probe
+  namespace: inference-test
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: probe}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: probe
   namespace: inference-test
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels: {app: probe}
   template:
@@ -35,6 +64,12 @@ spec:
       # policy restrict-system-pool admits this toleration for the probe only.
       nodeSelector: {platform.michelecampi.dev/pool: system}
       tolerations: [{key: CriticalAddonsOnly, operator: Exists, effect: NoSchedule}]
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels: {app: probe}
+              topologyKey: kubernetes.io/hostname
       containers:
         - name: curl
           image: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
@@ -45,6 +80,9 @@ spec:
               http://qwen-0-5b-cpu:8000/v1/completions
               -H 'Content-Type: application/json'
               -d '{"model":"Qwen/Qwen2.5-0.5B-Instruct","prompt":"Kubernetes is","max_tokens":32}'; };
+              w0=$$(date +%s); k=1;
+              until [ "$$(curl -s -o /dev/null --connect-timeout 2 -m 5 -w '%{http_code}' http://qwen-0-5b-cpu:8000/health)" = 200 ]; do k=$$((k + 1)); sleep 1; done;
+              echo "{\"t\":\"$$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"warmup\":$$(($$(date +%s) - w0)),\"tries\":$k,\"p\":\"$HOSTNAME\"}";
               while true; do
               t=$$(date -u +%Y-%m-%dT%H:%M:%SZ);
               r=$$(req); e=$$?;
@@ -55,8 +93,8 @@ spec:
               set -- $r;
               c=$$((${1:-0} + 0)); s=$$(awk "BEGIN{print $s + ${2:-30}}"); n=2;
               fi;
-              echo "{\"t\":\"$t\",\"code\":$c,\"s\":$s,\"tries\":$n,\"first\":$f}";
-              sleep 2;
+              echo "{\"t\":\"$t\",\"code\":$c,\"s\":$s,\"tries\":$n,\"first\":$f,\"p\":\"$HOSTNAME\"}";
+              sleep 9.5;
               done
           resources:
             requests: {cpu: 10m, memory: 16Mi}
