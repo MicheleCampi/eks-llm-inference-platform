@@ -1,7 +1,10 @@
 """Unit test of scripts/gameday-sli.py on ci/fixtures/gameday/probe.log:
 8 requests in the old format, 2 failed (no answer, 503), 1 slow (19.2 s), 1
 non-JSON line; then 2 in the format with the retry: one answered on its retry
-after a refused first try, one on the first try.
+after a refused first try, one on the first try. Then
+ci/fixtures/gameday/probe-2pods.log, two probe pods (live A-030, F3): a
+warm-up line per new pod, the pod of each request, and a 33 s time with no
+line from any pod (pod a evicted, pod c not yet probing).
 Usage: python3 -I ci/test-gameday-sli.py"""
 import importlib.util, math, pathlib, sys
 sys.dont_write_bytecode = True  # no __pycache__ in the work tree
@@ -32,4 +35,16 @@ try:
     raise AssertionError("empty window accepted")
 except SystemExit as e:
     assert "no probe lines" in str(e)
-print("gameday-sli: 6 cases pass")
+# The old format has no pod, and its 6 s pause is not a gap at 15 s.
+assert r["per_pod"] == {} and r["gaps"] == [] and r["warmups"] == [], r
+two = open(root / "ci/fixtures/gameday/probe-2pods.log").read().splitlines()
+t = m.sli(two)
+# Warm-up lines are reported apart: not requests, not skipped lines.
+assert (t["requests"], t["failed"], t["skipped_lines"]) == (6, 0, 0), t
+assert t["per_pod"] == {"probe-a": 2, "probe-b": 3, "probe-c": 1}, t
+assert [(p, w, n) for _, p, w, n in t["warmups"]] == [("probe-a", 0.0, 1), ("probe-c", 3.0, 3)], t
+# The merged stream: 18:00:22 -> 18:00:55 is a 33 s measurement gap; the
+# 7-8 s spacing between the two pods is not.
+assert t["gaps"] == [("18:00:22", 33.0)], t
+assert m.sli(two, gap=40)["gaps"] == [], "threshold not applied"
+print("gameday-sli: 10 cases pass")

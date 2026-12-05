@@ -51,10 +51,24 @@ receives secrets or account ids: the operator masks them before pasting.
 
 A probe Deployment in `inference-test` (labelled
 `inference.michelecampi.dev/client: qwen-0-5b-cpu`, so the NetworkPolicy the
-operator creates admits it) sends one 32-token completion every 2 s through
-the Service and writes one JSON line per request (UTC time, HTTP code,
-latency). After each scenario the operator saves its log; a script computes
-both SLIs and the budget consumed.
+operator creates admits it) sends 32-token completions through the Service
+and writes one JSON line per request (UTC time, HTTP code, latency, pod).
+After each scenario the operator saves its log; a script computes both SLIs
+and the budget consumed.
+
+Since live A-030 (finding F3) the probe has **two pods** on different nodes
+of pool system, with a PDB `minAvailable: 1`: an in-place EKS upgrade rolls
+that node group too, and a single probe was evicted for 68 s, so nothing
+measured the Service then. Each pod waits 9.5 s after an answer, so the
+total rate stays about one request every 7.5 s. `scripts/gameday-sli.py`
+reports the requests per pod and every **measurement gap**, a time over 15 s
+with no line from either pod: time nobody measured, never counted as
+answered. Each new probe pod first polls `/health` until it connects and
+writes one warm-up line (seconds, tries), reported apart: in A-030 the
+first request of a new probe pod never connected, most likely because the
+VPC CNI network policy agent admits a new client's IP a moment after the
+pod starts (aws/aws-network-policy-agent#245); the warm-up measures that
+window in each session instead of counting it against the service.
 
 Black-box measurement at the client is the standard SLI for availability:
 it sees requests lost before a replica, which vLLM's own `/metrics` cannot
@@ -220,12 +234,12 @@ Setup and steady state:
     kubectl -n inference-test get vllmservice qwen-0-5b-cpu -w        # until Ready
     kubectl -n inference-test get pods -o wide                        # 2 pods, 2 different nodes
     kubectl apply -f tests/gameday/probe.yaml
-    kubectl -n inference-test logs deploy/probe -f                    # 5 min of code 200 = steady state
+    kubectl -n inference-test logs -l app=probe -f --prefix           # 5 min of code 200 = steady state
 
 After each scenario, save the log and compute the SLIs (window from the
 injection to steady state again):
 
-    kubectl -n inference-test logs deploy/probe --tail=-1 > probe-S1.log
+    kubectl -n inference-test logs -l app=probe --tail=-1 > probe-S1.log
     python3 scripts/gameday-sli.py probe-S1.log --from <UTC> --to <UTC>
 
 S1, Spot interruption:
