@@ -1,7 +1,8 @@
 # ADR 0004: Disaster recovery: rebuild from Git, RTO and RPO
 
-- Status: proposed (2026-12-05, ROADMAP step DR, platform-notes D-0198);
-  accepted when the evidence of the drill (`tests/dr-rebuild`) is merged
+- Status: accepted (2026-12-05, ROADMAP step DR, platform-notes D-0198);
+  drill evidence: [dr-rebuild-2026-12-05.md](../evidence/dr-rebuild-2026-12-05.md),
+  H1-H4 hold, 298-310 s from empty to first HTTP 200 on kind
 - Related: [ADR 0001](0001-ecs-or-eks.md) (single region, cost first),
   [live A-030](../evidence/live-a030-2026-12-05.md) (rebuild timings),
   [compliance map](../compliance-map.md) (A1.2, A.5.30)
@@ -40,7 +41,7 @@ From the timelines of the evidence (not a drill: the clock was not the goal):
 | A-030 (v2.7.0, weights from S3) | 16:57:16-17:08:53, 11 min 37 s | 17:15-17:23:38, ~8 min 40 s (started by hand) | 17:25:28 to ~17:28, ~2 min 45 s | **~31 min**, ~8 min of it human gaps between steps |
 | A-027 (v2.4.3, weights from the Hub) | from 10:46:08 | | | 2 replicas Ready 11:33:40, ~47 min |
 
-## Decision (proposed)
+## Decision
 
 1. **Scope: the cluster is lost, the region and the account are not.**
    Recovery is a rebuild from Git at the last release tag plus the
