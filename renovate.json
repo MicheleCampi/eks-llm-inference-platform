@@ -224,7 +224,7 @@
         "* 0-6 1-7 * 1"
       ],
       "prBodyNotes": [
-        "Set `release_version` in `modules/eks/main.tf` to the same release (`aws ssm get-parameter --name /aws/service/eks/optimized-ami/1.36/amazon-linux-2023/x86_64/standard/recommended/release_version`)."
+        "Set `release_version` in `modules/eks/main.tf` to the same release (`aws ssm get-parameter --name /aws/service/eks/optimized-ami/1.37/amazon-linux-2023/x86_64/standard/recommended/release_version`)."
       ]
     },
     {
