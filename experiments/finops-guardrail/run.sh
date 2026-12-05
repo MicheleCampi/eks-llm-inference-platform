@@ -176,9 +176,9 @@ arm)
     echo "unknown arm $arm"; exit 1
   fi
   helm upgrade -i router "$ROUTER_CHART" --version "$ROUTER_VERSION" -n "$NS" --wait --timeout 300s "${vals[@]}" \
-    --set router.epp.image.tag="$EPP_IMAGE_TAG" --set router.proxy.image="$ENVOY_IMAGE" >/dev/null
+    --set router.epp.image.tag="$EPP_IMAGE_TAG" --set router.proxy.image="$ENVOY_IMAGE" "${ENVOY_IDLE_SET[@]}" >/dev/null
   helm get manifest router -n "$NS" > "results/$name.manifest.yaml"
-  envoy_upstream_idle "$NS" restart | tee -a "$LOG"
+  envoy_upstream_idle_check "$NS" | tee -a "$LOG"
   k rollout status deploy/router-epp --timeout=300s | tee -a "$LOG"
   sleep 15  # EPP discovers the pods and the objectives, and scrapes the pods once
   k get inferencepool,inferenceobjective -o wide 2>&1 | tee -a "$LOG" || true

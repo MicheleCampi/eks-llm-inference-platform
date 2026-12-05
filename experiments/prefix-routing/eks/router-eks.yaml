@@ -14,9 +14,9 @@
 #   chart's production default (EPP 8 CPU, 8 GiB).
 # The NetworkPolicy the operator puts in front of each VllmService admits
 # only pods labelled inference.michelecampi.dev/client=<service>. The
-# v1.0.0 chart cannot label the EPP pod (router.epp.podLabels exists from
-# main only), so run.sh adds the label with kubectl patch after the install,
-# the same way for every arm.
+# v1.0.0 chart could not label the EPP pod (router.epp.podLabels came after
+# it), so run.sh adds the label with kubectl patch after the install, the
+# same way for every arm.
 router:
   epp:
     affinity:

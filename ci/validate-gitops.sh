@@ -281,18 +281,20 @@ check gameday-sli python3 -I ci/test-gameday-sli.py
 # deploys and admitted; the Deployment the operator builds for it at 2
 # replicas admitted because its PDB selects its pods; the router-path probe
 # admitted outside pool system; and the router itself, as each arm installs
-# it (chart v1.0.0 by SHA-256, and main at ROUTER_MAIN_COMMIT), with the
-# client label run.sh patches in.
+# it (release chart ROUTER_VERSION by SHA-256, and main at ROUTER_MAIN_COMMIT),
+# with the client label run.sh patches in; the release chart renders the
+# upstream idle timeout of versions.env from its own value (envoy-idle.sh).
 ev() { sed -n "s/^$1=//p" experiments/prefix-routing/versions.env; }  # read, not sourced: its names (NS, MODEL) must not leak into this script
 ROUTER_CHART=$(ev ROUTER_CHART) ROUTER_VERSION=$(ev ROUTER_VERSION) EPP_IMAGE_TAG=$(ev EPP_IMAGE_TAG) ENVOY_IMAGE=$(ev ENVOY_IMAGE)
 ROUTER_MAIN_COMMIT=$(ev ROUTER_MAIN_COMMIT) ROUTER_MAIN_ENVOY_IMAGE=$(ev ROUTER_MAIN_ENVOY_IMAGE) ROUTER_MAIN_EPP_IMAGE_REMOTE=$(ev ROUTER_MAIN_EPP_IMAGE_REMOTE)
+ENVOY_UPSTREAM_IDLE_S=$(ev ENVOY_UPSTREAM_IDLE_S)
 check a025-schema "${KC[@]}" experiments/prefix-routing/eks/model.yaml experiments/prefix-routing/eks/probe-router.yaml
 check a025-model-complies "${KY[@]}" --resource experiments/prefix-routing/eks/model.yaml
 check a025-probe-router-complies "${KY[@]}" --resource experiments/prefix-routing/eks/probe-router.yaml
 sed 's/qwen-0-5b-cpu/qwen-prefix/g; s/inference-test/inference-bench/g' ci/fixtures/kyverno/vllm-2-replicas.yaml > "$W/a025-op-deploy.yaml"
 check a025-model-2-replicas "${KY[@]}" --resource "$W/a025-op-deploy.yaml"
 grep -q 'pass: 4, fail: 0, warn: 0, error: 0' "$W/a025-model-2-replicas.log" || { echo "FAIL a025-model-2-replicas: require-pdb not evaluated or not passed"; fail=1; }
-ROUTER_CHART_SHA256=c4787dcda88cae57124d8eaf7672d56e9993ce25d6ce62d8a5f71097640c09d3  # OCI layer digest of v1.0.0, read 2026-11-25
+ROUTER_CHART_SHA256=ff5953e9819df82dbb6f88e6b45274c76004653675a2928712bc2386f6c6291b  # OCI layer digest of v1.1.0, read 2026-12-05
 mkdir -p "$W/router"
 router_chart() {  # OCI, anonymous; the tgz must be the pinned layer
   DOCKER_CONFIG="$W/router" HELM_REGISTRY_CONFIG="$W/router/none.json" helm pull "$ROUTER_CHART" --version "$ROUTER_VERSION" -d "$W/router" >/dev/null &&
@@ -309,7 +311,7 @@ img=${ROUTER_MAIN_EPP_IMAGE_REMOTE%%:*}
 for arm in prefix legacy ea; do
   if [ "$arm" = prefix ]; then
     src=("$(ls "$W"/router/llm-d-router-standalone-*.tgz 2>/dev/null | head -1)")
-    hs=(--set router.epp.image.tag="$EPP_IMAGE_TAG" --set router.proxy.image="$ENVOY_IMAGE")
+    hs=(--set router.epp.image.tag="$EPP_IMAGE_TAG" --set router.proxy.image="$ENVOY_IMAGE" --set "router.proxy.upstreamIdleTimeout=${ENVOY_UPSTREAM_IDLE_S}s")
   else
     src=("$W/llmd/config/charts/llm-d-router-standalone")
     hs=(--set router.epp.image.registry="${img%/*}" --set router.epp.image.repository="${img##*/}" --set router.epp.image.tag="${ROUTER_MAIN_EPP_IMAGE_REMOTE#*:}" --set router.proxy.image="$ROUTER_MAIN_ENVOY_IMAGE")
@@ -322,6 +324,9 @@ for arm in prefix legacy ea; do
   check "a025-router-$arm-complies" "${KY[@]}" --resource "$W/a025-router-$arm-deploy.yaml"
   check "a025-router-$arm-anti-affinity" sh -c "yq -e 'select(.kind == \"Deployment\").spec.template.spec.affinity.podAntiAffinity' '$W/a025-router-$arm.yaml' >/dev/null"
 done
+# The release chart sets the upstream idle timeout itself (llm-d-router #4813):
+# both upstream clusters carry ENVOY_UPSTREAM_IDLE_S, so envoy_upstream_idle_check holds.
+check a025-router-prefix-idle-timeout sh -c "yq 'select(.kind == \"ConfigMap\" and .data[\"envoy.yaml\"] != null) | .data[\"envoy.yaml\"]' '$W/a025-router-prefix.yaml' | yq -e '[.static_resources.clusters[] | select(.name == \"original_destination_cluster\" or .name == \"inference_pool_fallback\") | .typed_extension_protocol_options[\"envoy.extensions.upstreams.http.v3.HttpProtocolOptions\"].common_http_protocol_options.idle_timeout] | join(\",\") == \"${ENVOY_UPSTREAM_IDLE_S}s,${ENVOY_UPSTREAM_IDLE_S}s\"' >/dev/null"
 # Live A-026 (docs/runbooks/live-a026.md, experiments/keepalive-race/EKS.md):
 # the 1-replica VllmService of each race arm, valid and admitted; the client
 # pod admitted; the router of A-025's legacy arm, now in front of qwen-race,
