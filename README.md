@@ -464,6 +464,11 @@ Known and accepted for this project; each would be closed before production.
   Ready 48 s and p50 about 2.2 s in both; operator control plane about 20
   times smaller, NetworkPolicy by default), and when Kueue is worth it:
   [ADR 0002](docs/adr/0002-own-operator-or-kserve.md).
+- Disaster recovery: the cluster is rebuilt from Git and the versioned
+  buckets, no cluster backup; RTO 45 min and RPO 0 for cluster loss, region
+  loss declared out of scope. A drill rebuilds the serving path on kind
+  every month and on every tag: 298-310 s from empty to the first HTTP 200,
+  3 of 3 runs: [ADR 0004](docs/adr/0004-disaster-recovery.md).
 - Prefix-aware routing, measured on kind in CI at zero cost: llm-d-router
   v1.0.0 with its default configuration, in front of 2 vLLM CPU v0.34.0
   replicas, against a plain Service on the same pods and load. Prefix-cache
