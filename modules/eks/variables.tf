@@ -98,7 +98,19 @@ variable "models_bucket" {
 }
 
 variable "models_namespace" {
-  description = "Namespace whose default service account reads the models bucket (the VllmService namespace)."
+  description = "Namespace of the model service whose service account reads the models bucket (the VllmService namespace)."
   type        = string
   default     = "inference-test"
+}
+
+variable "models_service_account" {
+  description = "Service account of the model pods (VllmService spec.serviceAccountName) bound to the model reader role."
+  type        = string
+  default     = "qwen-model-reader"
+  validation {
+    # The namespace's default account is shared by every pod there (live
+    # A-030): least privilege needs the model's own account.
+    condition     = var.models_service_account != "default" && can(regex("^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", var.models_service_account))
+    error_message = "models_service_account: an exact Kubernetes name, and not \"default\" (shared by every pod in the namespace)."
+  }
 }

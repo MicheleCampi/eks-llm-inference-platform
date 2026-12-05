@@ -25,6 +25,17 @@ spec:
   selector:
     matchLabels: {app: qwen-0-5b-cpu}
 ---
+# The model's own identity (operator v0.20.0, ADR-0030): EKS Pod Identity binds
+# the read-only role of the models bucket to this account only
+# (modules/eks/models.tf, models_service_account), so the probe and any other
+# pod in the namespace cannot read the weights. Declared before the
+# VllmService: a pod naming a missing account is never created.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: qwen-model-reader
+  namespace: inference-test
+---
 apiVersion: inference.michelecampi.dev/v1alpha1
 kind: VllmService
 metadata:
@@ -38,6 +49,7 @@ spec:
   # EKS Pod Identity (modules/eks/models.tf); experiments/weights-s3 proves
   # the same serve on a runner. --served-model-name keeps the API model id.
   model: s3://michele-eks-llm-models/qwen--qwen2.5-0.5b-instruct/7ae557604adf67be50417f59c2c2f167def9a775
+  serviceAccountName: qwen-model-reader
   replicas: 2
   # One replica per zone, enforced (operator v0.15.0): a replacement stays
   # Pending until Karpenter launches a node in the zone that lacks one, On-Demand
