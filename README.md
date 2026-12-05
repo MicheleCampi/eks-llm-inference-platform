@@ -8,7 +8,7 @@ AppProjects and the root Application, from a release tag.
 
 **What it shows**
 
-- **Terraform**: VPC and EKS 1.36 modules, EKS access entries instead of the
+- **Terraform**: VPC and EKS 1.37 modules, EKS access entries instead of the
   aws-auth ConfigMap, S3 state with native locking; `terraform test` runs in
   CI against a mocked AWS provider ([`tests/`](tests/)).
 - **GitOps**: an ArgoCD app-of-apps reconciles the operator's Helm chart from
@@ -107,7 +107,7 @@ GKE pins its own release in
     Terraform (S3 backend, native lockfile)
       ├── modules/vpc   VPC across 2 AZs: public subnets (IGW, NAT, load balancers),
       │                 private subnets (nodes), S3 gateway endpoint
-      └── modules/eks   EKS 1.36 (API auth mode), managed node group
+      └── modules/eks   EKS 1.37 (API auth mode), managed node group
     ArgoCD (app-of-apps)
       ├── gitops/root-app.yaml            -> watches gitops/apps/
       ├── gitops/apps/…operator.yaml      -> Helm chart from operator repo
