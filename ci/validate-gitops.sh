@@ -254,6 +254,8 @@ grep -q 'fail: 0, warn: 0, error: 0' "$W/live-workload-5-replicas.log" || { echo
 # (the operator v0.13.0 creates no PDB). The SLI script against its fixture.
 check gameday-schema "${KC[@]}" tests/gameday/probe.yaml tests/gameday/model.yaml
 check gameday-probe-complies "${KY[@]}" --resource tests/gameday/probe.yaml
+# Two probes since A-030 (F3): require-pdb evaluated and passed on the probe.
+grep -q 'pass: 4, fail: 0, warn: 0, error: 0' "$W/gameday-probe-complies.log" || { echo "FAIL gameday-probe-complies: require-pdb not evaluated or not passed"; fail=1; }
 check gameday-model-complies "${KY[@]}" --resource tests/gameday/model.yaml
 # Live A-022 A/B (docs/runbooks/live-a022.md): both releases, valid for the
 # operator release Argo CD deploys and admitted, with NODE as the runbook
