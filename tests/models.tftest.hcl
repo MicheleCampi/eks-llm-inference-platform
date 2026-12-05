@@ -47,9 +47,9 @@ run "model_reader_wiring" {
   assert {
     condition = (jsondecode(aws_iam_role.model_reader.assume_role_policy).Statement[0].Principal == { Service = "pods.eks.amazonaws.com" }
       && aws_eks_pod_identity_association.model_reader.namespace == "inference-test"
-      && aws_eks_pod_identity_association.model_reader.service_account == "default"
+      && aws_eks_pod_identity_association.model_reader.service_account == "qwen-model-reader"
     && aws_iam_role.model_reader.permissions_boundary == var.permissions_boundary_arn)
-    error_message = "the model reader must trust only inference-test/default through Pod Identity, with the boundary"
+    error_message = "the model reader must trust only inference-test/qwen-model-reader through Pod Identity, with the boundary"
   }
   assert {
     condition = (toset(flatten([for s in jsondecode(aws_iam_role_policy.model_reader.policy).Statement : s.Action])) == toset(["s3:ListBucket", "s3:GetObject"])
@@ -57,4 +57,15 @@ run "model_reader_wiring" {
     && alltrue([for s in jsondecode(aws_iam_role_policy.model_reader.policy).Statement : s.Effect == "Allow"]))
     error_message = "the model reader may only list and read the models bucket"
   }
+}
+
+# The namespace's default account is refused: every pod there would read the
+# weights (live A-030 ran that way, before operator v0.20.0).
+run "model_reader_refuses_the_default_account" {
+  command = plan
+  module { source = "./modules/eks" }
+  variables {
+    models_service_account = "default"
+  }
+  expect_failures = [var.models_service_account]
 }

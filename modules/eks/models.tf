@@ -1,12 +1,12 @@
 # Model pods read their weights from the models bucket (bootstrap/ci-identity/
 # models.tf) through EKS Pod Identity: read-only, that bucket only, and bound
-# to one service account.
+# to one service account of the model, not to the namespace's default one.
 #
-# Not standard yet: the binding is inference-test/default, because operator
-# v0.19.0 runs model pods with the namespace's default service account (the
-# VllmService has no serviceAccountName). Nothing else runs in inference-test.
-# The standard form is a dedicated service account set on the VllmService:
-# an operator change, tracked as the follow-up of this binding.
+# The account is declared with the model (tests/gameday/model.yaml) and set
+# on the VllmService (spec.serviceAccountName, operator v0.20.0, ADR-0030).
+# Live A-030 ran with inference-test/default (operator v0.19.0 had no such
+# field), so every pod there, the game day probe included, could read the
+# weights; the variable now refuses "default".
 resource "aws_iam_role" "model_reader" {
   name                 = "${var.cluster_name}-model-reader"
   permissions_boundary = var.permissions_boundary_arn
@@ -35,6 +35,6 @@ resource "aws_iam_role_policy" "model_reader" {
 resource "aws_eks_pod_identity_association" "model_reader" {
   cluster_name    = aws_eks_cluster.this.name
   namespace       = var.models_namespace
-  service_account = "default"
+  service_account = var.models_service_account
   role_arn        = aws_iam_role.model_reader.arn
 }
