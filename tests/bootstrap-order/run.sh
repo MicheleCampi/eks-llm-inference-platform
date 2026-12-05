@@ -64,8 +64,31 @@ print(yaml.safe_dump_all(docs))' > "$OUT/argocd.yaml"
 
 ts() { date -u -d "$1" +%s; }
 
+# On a release prep PR the apps are pinned to a tag not pushed yet, so Argo
+# CD cannot resolve them (sync Unknown). Then the order cannot be observed;
+# what must hold is fail-closed: no operator pod while the policy app is
+# unresolved. The full order runs again on the tag push (workflow trigger).
+check_untagged() {
+  local i op pol
+  echo "pinned release $PIN not pushed yet: checking fail-closed for 5 min"
+  for i in $(seq 1 20); do
+    op=$(k -n vllm-operator-system get pods --no-headers 2>/dev/null | wc -l)
+    pol=$(k -n argocd get application policies -o jsonpath='{.status.sync.status}' 2>/dev/null || true)
+    echo "$(date -u +%T) policies sync=${pol:-none} operator pods=$op"
+    [ "$op" -gt 0 ] && { echo "FAIL: operator pod created while the policy app is unresolved (fail-open)"; return 1; }
+    sleep 15
+  done
+  { echo "| mode | $MODE, release $PIN not tagged yet |"; echo "|---|---|"; echo "| policies app | sync ${pol:-none} |"; echo "| operator pods after 5 min | $op |"; } | tee "$OUT/order.md"
+  [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$OUT/order.md" >> "$GITHUB_STEP_SUMMARY"
+  echo "PASS: fail-closed, no operator pod while the policy app cannot be resolved; full order on the tag push"
+}
+
 check() {
   local op="" i
+  PIN=$(sed -n 's/^ *targetRevision: //p' gitops/apps/policies.yaml)
+  if [ "$MODE" = fix ] && ! git ls-remote --exit-code --tags "https://github.com/MicheleCampi/eks-llm-inference-platform.git" "refs/tags/$PIN" >/dev/null 2>&1; then
+    check_untagged; return
+  fi
   for i in $(seq 1 120); do
     op=$(k -n vllm-operator-system get pods -o json 2>/dev/null \
       | jq -r '[.items[] | select(.metadata.deletionTimestamp == null)] | sort_by(.metadata.creationTimestamp) | first | "\(.metadata.creationTimestamp) \(.spec.containers[0].image)"' 2>/dev/null || true)
