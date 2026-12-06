@@ -1,0 +1,35 @@
+# ROADMAP 8b model (D-0204): weights from the platform's models bucket run
+# only verified. A VllmService that serves s3://michele-eks-llm-models must
+# name a pinned revision (the layout <model>/<40-hex Hub commit>, which the
+# staging workflow writes) and set modelSignature with the signer the
+# staging workflow is on main, issuer GitHub Actions: the operator (0.23.0,
+# ADR-0033) then verifies the weights in the pod before vLLM starts. Without
+# this policy a manifest could drop the field and load the same prefix
+# unverified. Hugging Face Hub ids are not matched: experiments that serve
+# from the Hub load unsigned weights, and say so (D-0204, out of scope).
+# Checked offline by ci/validate-gitops.sh (fixtures model-*.yaml).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-signed-model
+  annotations:
+    policies.kyverno.io/description: VllmServices that serve weights from the models bucket name a pinned revision and require the staging workflow's signature, verified in the pod before vLLM starts.
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [inference.michelecampi.dev]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [vllmservices]
+  matchConditions:
+    - name: weights-from-the-models-bucket
+      expression: "object.spec.model.startsWith('s3://michele-eks-llm-models/')"
+  validations:
+    - expression: "object.spec.model.matches('^s3://michele-eks-llm-models/[a-z0-9._-]+/[0-9a-f]{40}$')"
+      message: "weights from the models bucket must name a pinned revision: s3://michele-eks-llm-models/<model>/<40-hex Hub commit>"
+    - expression: >-
+        has(object.spec.modelSignature) &&
+        object.spec.modelSignature.identity == 'https://github.com/MicheleCampi/eks-llm-inference-platform/.github/workflows/models-stage.yml@refs/heads/main' &&
+        object.spec.modelSignature.?issuer.orValue('https://token.actions.githubusercontent.com') == 'https://token.actions.githubusercontent.com'
+      message: "weights from the models bucket must set modelSignature with the staging workflow on main as identity (models-stage.yml@refs/heads/main, GitHub Actions issuer)"

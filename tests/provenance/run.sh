@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# ROADMAP 8b: gitops/policies/verify-operator-provenance.yaml, enforced by the
+# ROADMAP 8b: gitops/policies/verify-operator-provenance.yaml and (8b model,
+# D-0204) verify-model-verifier-provenance.yaml, enforced by the
 # Kyverno chart Argo CD deploys, on kind (cost 0). Each case is a server-side
 # dry run of a Pod, so it goes through both admission webhooks (mutate, then
 # validate) and nothing is pulled or run.
@@ -16,7 +17,12 @@ CLUSTER=${CLUSTER:-provenance}
 OUT=${OUT:-tests/provenance/results}
 REPO=michelecampi/vllm-coldstart-operator
 IMG=ghcr.io/$REPO
-POLICY=gitops/policies/verify-operator-provenance.yaml
+POLICIES=(gitops/policies/verify-operator-provenance.yaml gitops/policies/verify-model-verifier-provenance.yaml)
+# The model weights verifier the operator's model-verify init container runs
+# (vllm-coldstart-operator src/main.rs MODEL_VERIFY_IMAGE).
+VREPO=sigstore/model-transparency-cli
+VIMG=ghcr.io/$VREPO
+VTAG=v1.1.1-minimal
 mkdir -p "$OUT"
 k() { kubectl --request-timeout=60s "$@"; }
 
@@ -28,19 +34,21 @@ up() {
   # helm --wait returns when the pods are Ready, before Kyverno has written
   # its webhook TLS secret: the policy webhook refuses connections for a few
   # seconds (CI run 47407421260). Retry the apply until the webhook answers.
+  local args=(); for p in "${POLICIES[@]}"; do args+=(-f "$p"); done
   for i in $(seq 1 36); do
-    k apply -f "$POLICY" && return 0
+    k apply "${args[@]}" && return 0
     sleep 5
   done
-  k apply -f "$POLICY"
+  k apply "${args[@]}"
 }
 
 # Digest of a tag, from the GHCR registry API (anonymous pull token).
+# digest TAG [REPO]
 digest() {
-  local t; t=$(curl -fsS "https://ghcr.io/token?scope=repository:$REPO:pull" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+  local r=${2:-$REPO} t; t=$(curl -fsS "https://ghcr.io/token?scope=repository:$r:pull" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
   curl -fsSI -H "Authorization: Bearer $t" \
     -H 'Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json' \
-    "https://ghcr.io/v2/$REPO/manifests/$1" | tr -d '\r' | sed -n 's/^docker-content-digest: //Ip'
+    "https://ghcr.io/v2/$r/manifests/$1" | tr -d '\r' | sed -n 's/^docker-content-digest: //Ip'
 }
 
 pod() { # name image [init]
@@ -100,11 +108,28 @@ cases() {
   case_ n3-tag-lies-about-digest "$IMG:$rel@$d_main" denied "" "$deny"
   case_ n4-init-container "$IMG:0.5.0" denied init "$deny"
   case_ c1-out-of-scope "registry.k8s.io/pause:3.10.1" admitted
+  # 8b model: the weights verifier, as the operator runs it (init container,
+  # tag and digest), and by tag only (pinned on admission). A digest the
+  # repository does not hold cannot be verified and is refused. The identity
+  # rule works as in the operator policy, whose n2 refuses another workflow
+  # ref; this repository publishes release builds only.
+  local d_v
+  d_v=$(digest "$VTAG" "$VREPO")
+  echo "verifier $VTAG = $d_v" | tee -a "$OUT/digests.txt"
+  [ -n "$d_v" ] || { echo "verifier digest lookup failed"; exit 1; }
+  case_ v1-verifier-as-init "$VIMG:$VTAG@$d_v" admitted init
+  case_ v2-verifier-tag "$VIMG:$VTAG" admitted
+  case_ v3-verifier-unknown-digest "$VIMG:$VTAG@$d_rel" denied init
   # P1 must come back pinned to the digest that was verified.
   if grep -q "^| p1-release-tag .*admitted as \`$IMG:$rel@$d_rel\`" "$OUT/cases.md"; then
     echo "p1 pinned to $d_rel"
   else
     echo "FAIL p1: not rewritten to $IMG:$rel@$d_rel"; fail=1
+  fi
+  if grep -q "^| v2-verifier-tag .*admitted as \`$VIMG:$VTAG@$d_v\`" "$OUT/cases.md"; then
+    echo "v2 pinned to $d_v"
+  else
+    echo "FAIL v2: not rewritten to $VIMG:$VTAG@$d_v"; fail=1
   fi
   [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$OUT/cases.md" >> "$GITHUB_STEP_SUMMARY"
   [ $fail = 0 ] && echo "all cases as expected" || { echo "FAIL: a case differs"; k -n kyverno logs deploy/kyverno-admission-controller --tail=80 || true; }
