@@ -17,8 +17,11 @@ on EKS the bucket's revision `7ae5576` carries `model.sig` since run
 
 Budget: BUDGET A-031 (platform-notes), at most **2 h 00 min from the apply
 approval**, cap 2.00 EUR. Steps that are not specific to this session are in
-[live.md](live.md), referenced by number. The cluster is created from tag
-**v2.9.1** (Kubernetes 1.37, operator 0.23.0, `require-signed-model`).
+[live.md](live.md), referenced by number. The platform is release **v2.9.0** (Kubernetes 1.37,
+operator 0.23.0, `require-signed-model`): Terraform, the root app and every
+Application run that tag. Tag **v2.9.1** adds only the bootstrap command
+and this runbook (no deployed file changes), so the checkout is v2.9.1 and
+everything it deploys is v2.9.0.
 
 ## Clock
 
@@ -59,7 +62,7 @@ port-forward` to the Service (one endpoint), as in the drill.
 
 ## 0. The day before (read-only, free)
 
-    cd ~/eks && git fetch --tags && git checkout -q v2.9.1 && git log -1 --format='%h %s' && grep -c 'targetRevision: v2.9.1' gitops/root-app.yaml gitops/apps/*.yaml | grep -v ':0' | wc -l
+    cd ~/eks && git fetch --tags && git checkout -q v2.9.1 && git log -1 --format='%h %s' && grep -c 'targetRevision: v2.9.0' gitops/root-app.yaml gitops/apps/*.yaml | grep -v ':0' | wc -l
 
 Expected: `6`. Then the bucket still has the signed revision:
 
@@ -69,9 +72,9 @@ Expected: `1`.
 
 ## 1. Apply (T0, T1, T2)
 
-As [live.md](live.md) section 2, from tag v2.9.1, session A-031:
+As [live.md](live.md) section 2, from tag v2.9.0, session A-031:
 
-    cd ~/eks && date -u +'T0 %FT%TZ' && gh workflow run apply.yml --ref v2.9.1 -f session=A-031
+    cd ~/eks && date -u +'T0 %FT%TZ' && gh workflow run apply.yml --ref v2.9.0 -f session=A-031
 
 Approve in environment `live` after reading the plan (only adds; any
 destroy or replace means no approval). Print the stop times as soon as it
@@ -84,9 +87,9 @@ is approved:
 From optim-dev (its address is the only one in `PUBLIC_ACCESS_CIDRS`), as
 soon as the apply job ends:
 
-    cd ~/eks && date -u +'T3 %FT%TZ' && rm -f /tmp/a031-boot && BOOT_TIMES=/tmp/a031-boot scripts/bootstrap-gitops.sh --eks --model tests/gameday/model.yaml v2.9.1; cat /tmp/a031-boot
+    cd ~/eks && date -u +'T3 %FT%TZ' && rm -f /tmp/a031-boot && BOOT_TIMES=/tmp/a031-boot scripts/bootstrap-gitops.sh --eks --model tests/gameday/model.yaml v2.9.0; cat /tmp/a031-boot
 
-It installs Argo CD, the projects and the root app at v2.9.1, labels the
+It installs Argo CD, the projects and the root app at v2.9.0, labels the
 cluster with the session, waits for Kyverno, the policies and the operator,
 applies the game day model (2 replicas, signed weights from the bucket),
 waits for both Ready and prints `DONE: first HTTP 200`. Every wait prints a
@@ -109,7 +112,7 @@ Expected: two lines naming `require-signed-model`, nothing created.
 ## 5. Teardown
 
 As [live.md](live.md) sections 9 and 10: delete `inference-test`, the NodePools and
-the EC2NodeClasses, wait for 0 Karpenter nodes, destroy with `--ref v2.9.1`,
+the EC2NodeClasses, wait for 0 Karpenter nodes, destroy with `--ref v2.9.0`,
 `scripts/verify-teardown.sh` must print `TEARDOWN CLEAN`. The models bucket
 stays (A-029).
 
