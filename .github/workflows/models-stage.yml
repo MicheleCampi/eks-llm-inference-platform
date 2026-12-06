@@ -53,13 +53,13 @@ jobs:
       OMS_IMAGE: ghcr.io/sigstore/model-transparency-cli:v1.1.1-minimal@sha256:edeb1f13e622daceddae2e4e3d54d74284455191efb213f741532aa3cffe37c0
       SIGNER: https://github.com/MicheleCampi/eks-llm-inference-platform/.github/workflows/models-stage.yml@refs/heads/main
     steps:
+      - name: Account id masked from job start (secret AWS_ACCOUNT_ID)
+        run: |
+          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo "::error::secret AWS_ACCOUNT_ID missing or not 12 digits: AWS_ROLE_ARN would print the account id in the log"; exit 1; }
       - name: Run from main (the signer the model pods expect)
         run: |
           [ "$GITHUB_WORKFLOW_REF" = "MicheleCampi/eks-llm-inference-platform/.github/workflows/models-stage.yml@refs/heads/main" ] \
             || { echo "::error::run from main: the signature would name $GITHUB_WORKFLOW_REF, which the model pods refuse"; exit 1; }
-      - name: Account id masked from job start (secret AWS_ACCOUNT_ID)
-        run: |
-          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo "::error::secret AWS_ACCOUNT_ID missing or not 12 digits: AWS_ROLE_ARN would print the account id in the log"; exit 1; }
       - name: Inputs are a model id and a revision name
         run: |
           [[ "$MODEL" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "::error::model must be owner/name"; exit 1; }
@@ -105,6 +105,8 @@ jobs:
           AWS_REGION: eu-west-1
           AWS_DEFAULT_REGION: eu-west-1
         run: |
+          acct=$(aws sts get-caller-identity --query Account --output text)
+          [ "$acct" = "$AWS_ACCOUNT_ID" ] || { echo "::error::secret AWS_ACCOUNT_ID is not the account of AWS_ROLE_ARN: masking would miss it"; exit 1; }
           /tmp/w/bin/python -I scripts/check-staged.py "$RUNNER_TEMP/staged"
           {
             echo "## Staged"
