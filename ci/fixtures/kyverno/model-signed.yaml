@@ -1,0 +1,10 @@
+# ROADMAP 8b model (D-0204): VllmService fixtures for gitops/policies/require-signed-model.yaml (ci/validate-gitops.sh).
+apiVersion: inference.michelecampi.dev/v1alpha1
+kind: VllmService
+metadata: {name: model-signed, namespace: inference-test}
+spec:
+  model: s3://michele-eks-llm-models/qwen--qwen2.5-0.5b-instruct/7ae557604adf67be50417f59c2c2f167def9a775
+  gpu: 0
+  cpu: "1"
+  memory: 6Gi
+  modelSignature: {identity: "https://github.com/MicheleCampi/eks-llm-inference-platform/.github/workflows/models-stage.yml@refs/heads/main", sizeLimit: 3Gi}

@@ -17,7 +17,7 @@ spec:
     # karpenter.yaml: OCI repo without scheme, no repository Secret (public).
     chart: vllm-coldstart-operator
     repoURL: ghcr.io/michelecampi/charts
-    targetRevision: 0.22.0
+    targetRevision: 0.23.0
     helm:
       releaseName: vcso
       valuesObject:

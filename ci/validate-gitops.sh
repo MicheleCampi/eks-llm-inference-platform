@@ -150,7 +150,7 @@ echo "== Kyverno policies: the platform complies, rendered with the values ArgoC
 # needs the registry and Sigstore, so it is proven in a real admission on kind
 # (.github/workflows/provenance.yml), and this job stays offline.
 mapfile -t VPOL < <(grep -l '^kind: ValidatingPolicy$' gitops/policies/*.yaml)
-[ "${#VPOL[@]}" -ge 7 ] || { echo "FAIL policies: found ${#VPOL[@]} ValidatingPolicy files, expected 7 or more"; fail=1; }
+[ "${#VPOL[@]}" -ge 8 ] || { echo "FAIL policies: found ${#VPOL[@]} ValidatingPolicy files, expected 8 or more"; fail=1; }
 KY=("$W/kyverno" apply "${VPOL[@]}" --context-file ci/fixtures/kyverno/pdb-context.yaml)
 yq '.spec.source.helm.valuesObject' gitops/apps/external-secrets.yaml > "$W/eso-values.yaml"
 helm template external-secrets "$W/external-secrets-$ESO_CHART_VERSION.tgz" -n external-secrets -f "$W/eso-values.yaml" > "$W/eso-deployed.yaml"
@@ -267,6 +267,11 @@ check gameday-probe-complies "${KY[@]}" --resource tests/gameday/probe.yaml
 # Two probes since A-030 (F3): require-pdb evaluated and passed on the probe.
 grep -q 'pass: 4, fail: 0, warn: 0, error: 0' "$W/gameday-probe-complies.log" || { echo "FAIL gameday-probe-complies: require-pdb not evaluated or not passed"; fail=1; }
 check gameday-model-complies "${KY[@]}" --resource tests/gameday/model.yaml
+# 8b model (D-0204): require-signed-model evaluated and passed on the game day
+# model (weights from the models bucket, signed by models-stage on main).
+grep -q 'pass: 1, fail: 0, warn: 0, error: 0' "$W/gameday-model-complies.log" || { echo "FAIL gameday-model-complies: require-signed-model not evaluated or not passed"; fail=1; }
+check model-signed-complies "${KY[@]}" --resource ci/fixtures/kyverno/model-signed.yaml
+grep -q 'pass: 1, fail: 0, warn: 0, error: 0' "$W/model-signed-complies.log" || { echo "FAIL model-signed-complies: require-signed-model not evaluated or not passed"; fail=1; }
 # Live A-022 A/B (docs/runbooks/live-a022.md): both releases, valid for the
 # operator release Argo CD deploys and admitted, with NODE as the runbook
 # replaces it (a node name) and with the nodeName line deleted (first run).
@@ -442,6 +447,10 @@ expect_reject neg-policy-team-mismatch "must equal the namespace name" "${KY[@]}
 expect_reject neg-policy-team-missing "namespaces must carry" "${KY[@]}" --resource ci/fixtures/kyverno/team-label-missing.yaml
 expect_reject neg-policy-system-pool-team "pool system is reserved for platform controllers" "${KY[@]}" --resource ci/fixtures/kyverno/system-pool-team.yaml
 expect_reject neg-policy-system-pool-wildcard "pool system is reserved for platform controllers" "${KY[@]}" --resource ci/fixtures/kyverno/system-pool-wildcard.yaml
+expect_reject neg-model-unsigned "staging workflow on main as identity" "${KY[@]}" --resource ci/fixtures/kyverno/model-unsigned.yaml
+expect_reject neg-model-other-signer "staging workflow on main as identity" "${KY[@]}" --resource ci/fixtures/kyverno/model-other-signer.yaml
+expect_reject neg-model-other-issuer "staging workflow on main as identity" "${KY[@]}" --resource ci/fixtures/kyverno/model-other-issuer.yaml
+expect_reject neg-model-unpinned "must name a pinned revision" "${KY[@]}" --resource ci/fixtures/kyverno/model-unpinned.yaml
 expect_reject neg-karpenter-config-by-hand "denied for kubernetes-admin" "${KY[@]}" -u ci/fixtures/kyverno/userinfo-human.yaml "${KPOL[@]}"
 expect_reject neg-platform-without-requests "require-requests -> resource external-secrets/Deployment/external-secrets" "${KY[@]}" --resource "$W/eso-render.yaml"
 expect_reject neg-chart-sha256 "sha256 mismatch: alloy-$ALLOY_CHART_VERSION" pull alloy https://grafana.github.io/helm-charts "$ALLOY_CHART_VERSION" 0000000000000000000000000000000000000000000000000000000000000000

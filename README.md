@@ -215,6 +215,23 @@ tag; everything else reconciles from Git.
   kind on every policy, operator or Kyverno change and weekly
   (`.github/workflows/provenance.yml`, `tests/provenance/run.sh`). Not yet
   applied live; third-party images (vLLM, Argo CD, Karpenter) are not covered.
+- **Model weights signed at staging, verified before load** (ROADMAP 8b
+  model, D-0204). Workflow `models-stage` checks every file against the
+  Hub's own digests of the revision, signs the set with OpenSSF Model Signing
+  (`model_signing`, Sigstore keyless, the workflow's identity on `main`),
+  puts `model.sig` next to the weights and checks the bucket holds exactly
+  the signed set (S3 SHA-256 per object, nothing added). The model pods
+  (operator `spec.modelSignature`, ADR-0033 of vllm-coldstart-operator) copy
+  the prefix, verify it against that identity and serve the verified copy:
+  unsigned, changed, added or removed files and another signer are refused
+  before vLLM starts (proven on kind in the operator's `model signature`
+  workflow). The verifier image itself is admitted only with its SLSA
+  provenance from Sigstore's release workflow
+  (`verify-model-verifier-provenance`, same test as above), and a
+  VllmService that reads the bucket must pin a revision and name that signer
+  (`require-signed-model`). Not covered: the
+  model authors' own signature (none is published), a validly signed older
+  revision copied under another prefix, models above 5 GB per file.
 - **Pool system for the platform only.** The managed node group carries the
   taint `CriticalAddonsOnly=true:NoSchedule`, the EKS convention for an add-on
   node group. Every platform workload (Argo CD, Karpenter, ESO, Kyverno and its
