@@ -48,7 +48,16 @@ jobs:
       fail-fast: false
       matrix:
         rep: [1, 2, 3]
+    env:
+      # The job holds an OIDC token (id-token: write, for Sigstore only: it
+      # assumes no AWS role). ci/check-account-mask.py still asks every such
+      # job to mask the account id from its start, so that an AWS step added
+      # later cannot print it.
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
     steps:
+      - name: Account id masked from job start (secret AWS_ACCOUNT_ID)
+        run: |
+          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo "::error::secret AWS_ACCOUNT_ID missing or not 12 digits: an OIDC job must mask the account id from its start"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
