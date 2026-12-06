@@ -22,6 +22,8 @@ on:
     paths:
       - gitops/policies/verify-operator-provenance.yaml
       - gitops/policies/verify-model-verifier-provenance.yaml
+      # Every policy must be ready on a fresh bootstrap (run.sh ready).
+      - gitops/policies/**
       - gitops/apps/vllm-coldstart-operator.yaml
       - gitops/apps/kyverno.yaml
       - ci/versions.env
@@ -62,6 +64,8 @@ jobs:
         run: bash tests/provenance/run.sh up
       - name: Cases
         run: bash tests/provenance/run.sh cases
+      - name: Every policy ready on a fresh bootstrap (no operator CRDs)
+        run: bash tests/provenance/run.sh ready
       - name: Cluster state on failure
         if: failure()
         timeout-minutes: 3

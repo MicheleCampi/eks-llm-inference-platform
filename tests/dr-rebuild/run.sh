@@ -153,6 +153,18 @@ report() {
   echo "DONE: rebuilt to first HTTP 200 in $rto s (H2 $h2)"
 }
 
-all() { bucket; rebuild; report; }
+# On a release prep PR the Applications are pinned to a tag not pushed yet:
+# Argo CD cannot resolve them and the rebuild cannot finish. Then the drill
+# is not run here; bootstrap-order proves fail-closed on the same PR, and the
+# tag push runs this drill in full (workflow trigger), as for bootstrap-order.
+untagged() {
+  local pin; pin=$(sed -n 's/^ *targetRevision: //p' gitops/apps/policies.yaml)
+  git ls-remote --exit-code --tags "https://github.com/MicheleCampi/eks-llm-inference-platform.git" "refs/tags/$pin" >/dev/null 2>&1 && return 1
+  echo "| rep $REP | release $pin not tagged yet: drill runs on the tag push |" | tee "$OUT/result.md"
+  [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$OUT/result.md" >> "$GITHUB_STEP_SUMMARY"
+  echo "SKIP: Applications pinned to $pin, not pushed yet; the full drill runs on the tag"
+}
+
+all() { untagged && return 0; bucket; rebuild; report; }
 
 "$1"
