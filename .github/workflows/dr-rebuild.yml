@@ -86,6 +86,9 @@ jobs:
         run: |
           kubectl -n argocd get applications -o wide || true
           kubectl get pods -A -o wide || true
+          # Which resource of an unhealthy app, and why (v2.9.0 tag drill: policies Degraded).
+          kubectl -n argocd get applications -o json | jq -r '.items[] | .metadata.name as $a | .status.resources[]? | select(.health.status != null and .health.status != "Healthy") | "\($a) \(.kind)/\(.name) \(.health.status) \(.health.message // "")"' || true
+          kubectl get validatingpolicies,imagevalidatingpolicies -o json | jq -r '.items[] | "\(.kind)/\(.metadata.name) ready=\(.status.conditionStatus.ready) \([.status.conditionStatus.conditions[]? | "\(.type)=\(.status): \(.message)"] | join("; "))"' || true
           kubectl -n inference-test describe pods || true
           kubectl -n inference-test logs -l app=qwen-0-5b-cpu --tail=80 || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
