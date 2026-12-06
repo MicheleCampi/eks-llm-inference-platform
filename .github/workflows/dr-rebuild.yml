@@ -12,6 +12,10 @@ on:
     paths:
       - tests/dr-rebuild/**
       - .github/workflows/dr-rebuild.yml
+      # The operator's source (OCI chart since 0.22.0) and the project that
+      # allows it: a real Argo CD sync proves the change before merge.
+      - gitops/apps/vllm-coldstart-operator.yaml
+      - gitops/apps/projects.yaml
   push:
     tags: ['v*']
   schedule:

@@ -71,12 +71,19 @@ case_() {
 }
 
 cases() {
-  # The release Argo CD deploys (gitops/apps/vllm-coldstart-operator.yaml).
-  local rel; rel=$(sed -n 's/^    targetRevision: v//p' gitops/apps/vllm-coldstart-operator.yaml)
-  local d_rel d_main d_old
+  # The release Argo CD deploys: the signed OCI chart at VCSO_CHART_VERSION
+  # (gitops/apps/vllm-coldstart-operator.yaml; validate-gitops.sh checks they
+  # are equal), which runs the image tag of the same version, by digest.
+  local rel=$VCSO_CHART_VERSION
+  local d_rel d_main d_old chart_img
   d_rel=$(digest "$rel"); d_main=$(digest main); d_old=$(digest 0.5.0)
-  echo "release $rel = $d_rel; main = $d_main; 0.5.0 = $d_old" | tee "$OUT/digests.txt"
+  helm pull oci://ghcr.io/michelecampi/charts/vllm-coldstart-operator --version "$rel" -d "$OUT" >/dev/null
+  echo "$VCSO_CHART_SHA256  $OUT/vllm-coldstart-operator-$rel.tgz" | sha256sum -c - >/dev/null
+  chart_img=$(helm template vcso "$OUT/vllm-coldstart-operator-$rel.tgz" --kube-version "$(sed -n 's/^ *kubernetes_version *= *"\([0-9.]*\)".*/\1/p' main.tf).0" --show-only templates/deployment.yaml | sed -n 's/^ *image: "\(.*\)"$/\1/p')
+  echo "release $rel = $d_rel; main = $d_main; 0.5.0 = $d_old; chart $rel runs $chart_img" | tee "$OUT/digests.txt"
   [ -n "$d_rel" ] && [ -n "$d_main" ] && [ -n "$d_old" ] || { echo "digest lookup failed"; exit 1; }
+  # The digest the chart pins is the one the release tag points at.
+  [ "$chart_img" = "$IMG:$rel@$d_rel" ] || { echo "FAIL chart image $chart_img is not $IMG:$rel@$d_rel"; exit 1; }
   # Kyverno compiles the policy asynchronously: wait until the negative case is denied.
   for i in $(seq 1 30); do
     pod warmup "$IMG:0.5.0" | k create --dry-run=server -f - >/dev/null 2>&1 || break
@@ -87,6 +94,7 @@ cases() {
   local deny="no SLSA provenance signed by the operator's release workflow"
   case_ p1-release-tag "$IMG:$rel" admitted
   case_ p2-release-digest "$IMG@$d_rel" admitted
+  case_ p3-chart-image "$chart_img" admitted
   case_ n1-no-attestation "$IMG:0.5.0" denied "" "$deny"
   case_ n2-main-branch-build "$IMG:main" denied "" "$deny"
   case_ n3-tag-lies-about-digest "$IMG:$rel@$d_main" denied "" "$deny"

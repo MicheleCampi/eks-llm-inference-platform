@@ -98,6 +98,18 @@
     },
     {
       "customType": "regex",
+      "description": "Helm chart vllm-coldstart-operator (OCI, GHCR, signed): pinned again in ci/versions.env with its manifest digest and SHA-256 (same PR as its Argo CD Application)",
+      "managerFilePatterns": [
+        "/^ci/versions\\.env$/"
+      ],
+      "matchStrings": [
+        "VCSO_CHART_VERSION=(?<currentValue>\\S+)\\nVCSO_CHART_DIGEST=(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "ghcr.io/michelecampi/charts/vllm-coldstart-operator"
+    },
+    {
+      "customType": "regex",
       "description": "Argo CD release: CRD URLs in ci/versions.env (the install manifest is vendored by hand, SHA-256 checked)",
       "managerFilePatterns": [
         "/^ci/versions\\.env$/"
@@ -192,6 +204,17 @@
         "Update `KARPENTER_CHART_SHA256` in `ci/versions.env` (`helm pull oci://public.ecr.aws/karpenter/karpenter --version <version>` then `sha256sum`); `validate` prints the SHA-256 it got when it does not match."
       ],
       "groupName": "karpenter"
+    },
+    {
+      "description": "Operator chart: the Argo CD Application and ci/versions.env in one PR; the signature is re-verified by provenance.yml",
+      "matchPackageNames": [
+        "ghcr.io/michelecampi/charts/vllm-coldstart-operator"
+      ],
+      "groupName": "vllm-coldstart-operator chart",
+      "prBodyNotes": [
+        "Update `VCSO_CHART_SHA256` in `ci/versions.env` (`helm pull oci://ghcr.io/michelecampi/charts/vllm-coldstart-operator --version <version>` then `sha256sum`); `validate` prints the SHA-256 it got. `provenance` must pass: cosign signature of release-image.yml at tag v<version>, SLSA attestation, chart image admitted by the Kyverno policy.",
+        "Read the operator CHANGELOG for value and default changes; `dr-rebuild` syncs the chart with Argo CD on kind."
+      ]
     },
     {
       "description": "Argo CD: re-vendor the install manifest and read the upgrade notes",

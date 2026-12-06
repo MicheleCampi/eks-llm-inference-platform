@@ -36,7 +36,7 @@ spec:
   description: Platform add-ons and the root app, owned by the platform team
   sourceRepos:
     - https://github.com/MicheleCampi/eks-llm-inference-platform
-    - https://github.com/MicheleCampi/vllm-coldstart-operator
+    - ghcr.io/michelecampi/charts
     - https://charts.external-secrets.io
     - https://grafana.github.io/helm-charts
     - https://prometheus-community.github.io/helm-charts
