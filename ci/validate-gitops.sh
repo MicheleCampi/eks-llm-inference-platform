@@ -27,6 +27,8 @@ same pin-alloy-chart "$(yq '.spec.source.targetRevision' gitops/apps/alloy.yaml)
 same pin-ksm-chart "$(yq '.spec.source.targetRevision' gitops/apps/kube-state-metrics.yaml)" "$KSM_CHART_VERSION"
 same pin-kyverno-chart "$(yq '.spec.source.targetRevision' gitops/apps/kyverno.yaml)" "$KYVERNO_CHART_VERSION"
 same pin-karpenter-chart "$(yq '.spec.source.targetRevision' gitops/apps/karpenter.yaml)" "$KARPENTER_CHART_VERSION"
+same pin-operator-chart "$(yq '.spec.source.targetRevision' gitops/apps/vllm-coldstart-operator.yaml)" "$VCSO_CHART_VERSION"
+same pin-operator-chart-repo "$(yq '.spec.source.repoURL + "/" + .spec.source.chart' gitops/apps/vllm-coldstart-operator.yaml)" ghcr.io/michelecampi/charts/vllm-coldstart-operator
 
 echo "== charts and CRDs at the pinned SHA-256"
 pull() { # name repo version sha256
@@ -49,6 +51,13 @@ check chart-alloy retry pull alloy https://grafana.github.io/helm-charts "$ALLOY
 check chart-ksm retry pull kube-state-metrics https://prometheus-community.github.io/helm-charts "$KSM_CHART_VERSION" "$KSM_CHART_SHA256"
 check chart-kyverno retry pull kyverno https://kyverno.github.io/kyverno/ "$KYVERNO_CHART_VERSION" "$KYVERNO_CHART_SHA256"
 check chart-karpenter retry pull_oci karpenter oci://public.ecr.aws/karpenter/karpenter "$KARPENTER_CHART_VERSION" "$KARPENTER_CHART_SHA256"
+# The operator chart declares kubeVersion >=1.34: render it for the cluster's
+# own version (main.tf kubernetes_version), not for helm's built-in default.
+EKS_KV="$(sed -n 's/^ *kubernetes_version *= *"\([0-9.]*\)".*/\1/p' main.tf).0"
+# The operator chart (GHCR, signed; signature and tag->digest checked in
+# provenance.yml): unpacked once, every later operator check reads $W/op/chart.
+check chart-operator retry pull_oci vllm-coldstart-operator oci://ghcr.io/michelecampi/charts/vllm-coldstart-operator "$VCSO_CHART_VERSION" "$VCSO_CHART_SHA256"
+mkdir -p "$W/op" && tar xzf "$W/vllm-coldstart-operator-$VCSO_CHART_VERSION.tgz" -C "$W/op" 2>/dev/null && mv "$W/op/vllm-coldstart-operator" "$W/op/chart"
 check kyverno-cli retry sh -c "curl -fsSL '$KYVERNO_CLI_URL' -o '$W/kyv.tgz' && echo '$KYVERNO_CLI_SHA256  $W/kyv.tgz' | sha256sum -c - && tar xzf '$W/kyv.tgz' -C '$W' kyverno"
 check crd-argocd-app retry sh -c "curl -fsSL '$ARGOCD_APP_CRD_URL' -o '$W/argo-raw.yaml' && echo '$ARGOCD_APP_CRD_SHA256  $W/argo-raw.yaml' | sha256sum -c -"
 check crd-argocd-project retry sh -c "curl -fsSL '$ARGOCD_PROJECT_CRD_URL' -o '$W/argo-proj-raw.yaml' && echo '$ARGOCD_PROJECT_CRD_SHA256  $W/argo-proj-raw.yaml' | sha256sum -c -"
@@ -145,11 +154,13 @@ mapfile -t VPOL < <(grep -l '^kind: ValidatingPolicy$' gitops/policies/*.yaml)
 KY=("$W/kyverno" apply "${VPOL[@]}" --context-file ci/fixtures/kyverno/pdb-context.yaml)
 yq '.spec.source.helm.valuesObject' gitops/apps/external-secrets.yaml > "$W/eso-values.yaml"
 helm template external-secrets "$W/external-secrets-$ESO_CHART_VERSION.tgz" -n external-secrets -f "$W/eso-values.yaml" > "$W/eso-deployed.yaml"
-OV=$(yq '.spec.source.targetRevision' gitops/apps/vllm-coldstart-operator.yaml)
-check operator-src retry sh -c "rm -rf '$W/op' && git clone -q --depth 1 --branch '$OV' https://github.com/MicheleCampi/vllm-coldstart-operator.git '$W/op'"
 # With the Application's values (example off, pool system), as Argo CD deploys it.
 yq '.spec.source.helm.valuesObject' gitops/apps/vllm-coldstart-operator.yaml > "$W/op-values.yaml"
-helm template vcso "$W/op/chart" -n vllm-operator-system -f "$W/op-values.yaml" > "$W/op-deployed.yaml"
+helm template vcso "$W/op/chart" -n vllm-operator-system --kube-version "$EKS_KV" -f "$W/op-values.yaml" > "$W/op-deployed.yaml"
+# The published chart runs the operator image by digest (operator ADR-0032 D1):
+# the digest the Kyverno provenance policy verifies, not a mutable tag.
+opimg=$(yq 'select(.kind == "Deployment") | .spec.template.spec.containers[0].image' "$W/op-deployed.yaml")
+if [[ $opimg =~ ^ghcr\.io/michelecampi/vllm-coldstart-operator:${VCSO_CHART_VERSION//./\\.}@sha256:[0-9a-f]{64}$ ]]; then pass "operator-image-by-digest ($opimg)"; else echo "FAIL operator-image-by-digest: $opimg"; fail=1; fi
 check platform-complies "${KY[@]}" --resource "$W/eso-deployed.yaml" --resource "$W/alloy-render.yaml" --resource "$W/op-deployed.yaml" --resource "$W/ksm-render.yaml"
 grep -h '^pass' "$W/platform-complies.log" | sed 's/^/  /'
 check exempt-namespace-ignored "${KY[@]}" --resource ci/fixtures/kyverno/exempt.yaml
@@ -223,8 +234,7 @@ expect_reject neg-root-finalizers "root does not ignore pre-delete-finalizer" "$
 { cat gitops/argocd/upstream/install-v3.6.2.yaml; echo "# tampered"; } > "$W/argocd-tampered.yaml"
 helm template kyverno "$W/kyverno-$KYVERNO_CHART_VERSION.tgz" -n kyverno --skip-tests > "$W/neg-chart/kyverno.yaml"
 echo "== AppProject platform: every cluster-scoped kind its apps create is whitelisted"
-OPV=$(yq '.spec.source.targetRevision' gitops/apps/vllm-coldstart-operator.yaml)
-check operator-render sh -c "rm -rf '$W/op' && git clone -q --depth 1 -b '$OPV' https://github.com/MicheleCampi/vllm-coldstart-operator '$W/op' && helm template vcso '$W/op/chart' -n vllm-operator-system --set example.enabled=false --include-crds > '$W/op-render.yaml'"
+check operator-render sh -c "helm template vcso '$W/op/chart' -n vllm-operator-system --kube-version '$EKS_KV' --set example.enabled=false --include-crds > '$W/op-render.yaml'"
 PK=("$W/eso-render.yaml" "$W/kyverno-render.yaml" "$W/karpenter-render.yaml" "$W/alloy-render.yaml" "$W/ksm-render.yaml" "$W/op-render.yaml" gitops/karpenter/*.yaml gitops/policies/*.yaml gitops/monitoring/*.yaml gitops/apps/*.yaml)
 check project-kinds "${CI_BIN:-$PWD/.ci-bin}/venv/bin/python" ci/check-project-kinds.py gitops/apps/projects.yaml platform "${PK[@]}"
 check release-pin "${CI_BIN:-$PWD/.ci-bin}/venv/bin/python" ci/check-release-pin.py https://github.com/MicheleCampi/eks-llm-inference-platform gitops/root-app.yaml gitops/apps/*.yaml
@@ -348,7 +358,7 @@ grep -q 'fail: 0, warn: 0, error: 0' "$W/system-pool-probe.log" || { echo "FAIL 
 check system-pool-platform "${CI_BIN:-$PWD/.ci-bin}/venv/bin/python" ci/check-system-pool.py modules/eks/addons/metrics-server.json "$W"/charts/*.yaml
 sed -n '$p' "$W/system-pool-platform.log" | sed 's/^/  /'
 yq 'del(.spec.source.helm.valuesObject.tolerations)' gitops/apps/vllm-coldstart-operator.yaml | yq '.spec.source.helm.valuesObject' > "$W/neg-op-values.yaml"
-helm template vcso "$W/op/chart" -n vllm-operator-system -f "$W/neg-op-values.yaml" > "$W/neg-op.yaml"
+helm template vcso "$W/op/chart" -n vllm-operator-system --kube-version "$EKS_KV" -f "$W/neg-op-values.yaml" > "$W/neg-op.yaml"
 expect_reject neg-system-pool-no-toleration "Deployment/vcso-vllm-coldstart-operator: no CriticalAddonsOnly toleration" "${CI_BIN:-$PWD/.ci-bin}/venv/bin/python" ci/check-system-pool.py modules/eks/addons/metrics-server.json "$W/neg-op.yaml"
 echo "== self-test: each case must be rejected for the reason named"
 sed 's/targetRevision: v[0-9.]*/targetRevision: main/' gitops/apps/policies.yaml > "$W/neg-pin.yaml"
