@@ -91,3 +91,15 @@ is recorded as refuted, and the objective is not moved to fit it.
 - The EKS RTO stays an objective backed by live timings, not a drill: a
   timed rebuild on EKS costs a live session, and goes into the next one
   that has a BUDGET line anyway.
+
+## Postscript 2026-12-06: the bootstrap is one command
+
+The cut named in decision 4 is done: `scripts/bootstrap-gitops.sh` installs
+Argo CD, the projects and the root app at a release tag, labels the session
+(`--eks`), waits for the platform and, with `--model`, applies the model and
+waits for its first HTTP 200, timing each phase. `tests/dr-rebuild/run.sh`
+now calls it after `kind create`, so the monthly drill proves the path a live
+session takes. Manual steps left: the apply approval (change control), the
+one command, and the Grafana secret (off the RTO path). The EKS RTO is timed
+in live session A-031 (`docs/runbooks/live-a031.md`).
+
