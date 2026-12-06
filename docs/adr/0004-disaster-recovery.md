@@ -112,7 +112,9 @@ Kyverno reports controller had no read access to them, the policy stayed
 `ready=false`, Argo CD held the operator behind a Degraded app. #130's drill
 had not seen it because its Applications were still pinned to v2.8.0, which
 lacks the policy. Fixed in v2.9.1 with an aggregated read-only ClusterRole
-(`gitops/policies/kyverno-reports-vllmservices.yaml`); `tests/provenance`
+(`gitops/policies/kyverno-reports-custom-resources.yaml`); `tests/provenance`
 now checks that every policy is ready on a cluster without the operator's
-CRDs, on every policy change. On a release prep PR the drill skips (pins
+CRDs, on every policy change. Its first run found the same gap on
+`karpenter-config-from-git` (NodePools, EC2NodeClasses): the same role
+covers it. On a release prep PR the drill skips (pins
 not tagged yet) and runs in full on the tag push, as bootstrap-order does.
