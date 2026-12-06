@@ -3,7 +3,8 @@
 # bucket are not. One script rebuilds the serving path from nothing on kind
 # (cost 0) and times each phase, up to the first HTTP 200 from the model:
 #   cluster    an empty cluster (on EKS: terraform apply through apply.yml)
-#   argocd     Argo CD from gitops/argocd, the same install as live.md section 3
+#   argocd     Argo CD from gitops/argocd: scripts/bootstrap-gitops.sh, the
+#              same command a live session runs on EKS after apply
 #   platform   projects and the root app at REV; Kyverno, the policies and the
 #              operator Synced/Healthy, the operator pod Available
 #   model      the service of tests/gameday/model.yaml (1 replica on kind),
@@ -99,59 +100,23 @@ print(yaml.safe_dump_all(out, sort_keys=False))
 EOF
 }
 
-app_ok() { [ "$(k -n argocd get application "$1" -o jsonpath='{.status.sync.status}/{.status.health.status}' 2>/dev/null)" = Synced/Healthy ]; }
-
 rebuild() {
   T[start]=$(now); say "clock starts (rep $REP, root app at $REV)"
   kind create cluster --name "$CLUSTER" --image "$KIND_NODE_IMAGE" --wait 120s
   k label node --all platform.michelecampi.dev/pool=system --overwrite >/dev/null
   T[cluster]=$(now)
 
-  k create ns argocd --dry-run=client -o yaml | k apply -f - >/dev/null
-  k apply -k gitops/argocd --server-side >/dev/null
-  for i in $(seq 1 60); do
-    k wait --for=condition=Established crd/applications.argoproj.io crd/appprojects.argoproj.io --timeout=5s >/dev/null 2>&1 && break
-    sleep 2
-  done
-  k -n argocd rollout status deploy/argocd-repo-server --timeout=600s
-  k -n argocd rollout status statefulset/argocd-application-controller --timeout=600s
-  T[argocd]=$(now)
-
-  k apply -f gitops/apps/projects.yaml >/dev/null
-  sed "s|^    targetRevision: .*|    targetRevision: $REV|" gitops/root-app.yaml | k apply -f - >/dev/null
-  local i
-  for i in $(seq 1 120); do
-    app_ok kyverno && app_ok policies && app_ok vllm-coldstart-operator \
-      && k -n vllm-operator-system wait --for=condition=Available deploy --all --timeout=5s >/dev/null 2>&1 && break
-    [ $((i % 4)) = 0 ] && say "platform: $(k -n argocd get applications --no-headers 2>/dev/null | awk '{print $1"="$2"/"$3}' | paste -sd' ')"
-    sleep 10
-  done
-  app_ok vllm-coldstart-operator || { say "FAIL: platform not Healthy in 20 min"; return 1; }
-  T[platform]=$(now)
-
+  # The rest is the one-command bootstrap a live session runs on EKS after
+  # apply (scripts/bootstrap-gitops.sh, without --eks): the drill proves it.
   model_manifest
-  k apply -f "$OUT/model.yaml" >/dev/null
-  for i in $(seq 1 120); do
-    [ "$(k -n inference-test get pods -l app=qwen-0-5b-cpu --no-headers 2>/dev/null | grep -c ' 1/1 ')" -ge 1 ] && break
-    [ $((i % 4)) = 0 ] && say "model: $(k -n inference-test get pods -l app=qwen-0-5b-cpu --no-headers 2>/dev/null | awk '{print $2"/"$3}' | paste -sd' ')"
-    sleep 10
+  : > "$OUT/boot-times"
+  BOOT_TIMES="$(realpath "$OUT")/boot-times" TMPDIR="$(realpath "$OUT")" scripts/bootstrap-gitops.sh --model "$OUT/model.yaml" "$REV"
+  local p
+  for p in argocd platform model first200; do
+    T[$p]=$(sed -n "s/^$p=//p" "$OUT/boot-times")
+    [ -n "${T[$p]}" ] || { say "FAIL: phase $p not timed"; return 1; }
   done
-  [ "$(k -n inference-test get pods -l app=qwen-0-5b-cpu --no-headers 2>/dev/null | grep -c ' 1/1 ')" -ge 1 ] || { say "FAIL: model not Ready in 20 min"; return 1; }
-  T[model]=$(now)
-
-  # Through the Service object (port-forward picks one of its endpoints; on
-  # EKS the probe goes through kube-proxy instead: declared).
-  k -n inference-test port-forward svc/qwen-0-5b-cpu 18000:8000 > "$OUT/port-forward.log" 2>&1 &
-  local pf=$! code=000
-  for i in $(seq 1 60); do
-    code=$(curl -s -o "$OUT/completion.json" -m 60 -w '%{http_code}' http://127.0.0.1:18000/v1/completions \
-      -H 'Content-Type: application/json' -d "{\"model\":\"$MODEL\",\"prompt\":\"Kubernetes is\",\"max_tokens\":16}" || true)
-    [ "$code" = 200 ] && break
-    sleep 2
-  done
-  kill $pf 2>/dev/null || true
-  [ "$code" = 200 ] || { say "FAIL: no HTTP 200 from the Service (last $code)"; return 1; }
-  T[first200]=$(now)
+  cp "$OUT/bootstrap-completion.json" "$OUT/completion.json"
 }
 
 report() {
@@ -188,6 +153,18 @@ report() {
   echo "DONE: rebuilt to first HTTP 200 in $rto s (H2 $h2)"
 }
 
-all() { bucket; rebuild; report; }
+# On a release prep PR the Applications are pinned to a tag not pushed yet:
+# Argo CD cannot resolve them and the rebuild cannot finish. Then the drill
+# is not run here; bootstrap-order proves fail-closed on the same PR, and the
+# tag push runs this drill in full (workflow trigger), as for bootstrap-order.
+untagged() {
+  local pin; pin=$(sed -n 's/^ *targetRevision: //p' gitops/apps/policies.yaml)
+  git ls-remote --exit-code --tags "https://github.com/MicheleCampi/eks-llm-inference-platform.git" "refs/tags/$pin" >/dev/null 2>&1 && return 1
+  echo "| rep $REP | release $pin not tagged yet: drill runs on the tag push |" | tee "$OUT/result.md"
+  [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$OUT/result.md" >> "$GITHUB_STEP_SUMMARY"
+  echo "SKIP: Applications pinned to $pin, not pushed yet; the full drill runs on the tag"
+}
+
+all() { untagged && return 0; bucket; rebuild; report; }
 
 "$1"

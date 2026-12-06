@@ -6,6 +6,10 @@
 # validate) and nothing is pulled or run.
 #   up     kind + Kyverno (chart pinned by SHA-256) + the policy
 #   cases  the positive and negative cases; exit 1 if any case differs
+#   ready  every file of gitops/policies applied as Argo CD applies it, on a
+#          cluster without the operator's CRDs (a fresh bootstrap: policies
+#          sync before the operator): every policy must report ready, or
+#          Argo CD holds the operator behind a Degraded app (v2.9.0 drill)
 # Needs kind, helm, kubectl, curl, python3. Kyverno pins from ci/versions.env
 # (the ones validate-gitops.sh checks against gitops/apps/kyverno.yaml); the
 # kind node image the other kind workflows use.
@@ -134,6 +138,23 @@ cases() {
   [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$OUT/cases.md" >> "$GITHUB_STEP_SUMMARY"
   [ $fail = 0 ] && echo "all cases as expected" || { echo "FAIL: a case differs"; k -n kyverno logs deploy/kyverno-admission-controller --tail=80 || true; }
   return $fail
+}
+
+ready() {
+  local i bad
+  for i in $(seq 1 36); do
+    k apply -f gitops/policies/ >/dev/null && break
+    sleep 5
+  done
+  k get crd vllmservices.inference.michelecampi.dev >/dev/null 2>&1 && { echo "FAIL ready: the operator CRD exists, not a fresh bootstrap"; return 1; }
+  for i in $(seq 1 36); do
+    bad=$(k get validatingpolicies,imagevalidatingpolicies -o json | jq -r '.items[] | select(.status.conditionStatus.ready != true) | "\(.kind)/\(.metadata.name) \([.status.conditionStatus.conditions[]? | select(.status != "True") | "\(.type): \(.message)"] | join("; "))"')
+    [ -z "$bad" ] && break
+    sleep 5
+  done
+  k get validatingpolicies,imagevalidatingpolicies -o json | jq -r '.items[] | "\(.kind)/\(.metadata.name) ready=\(.status.conditionStatus.ready)"' | tee "$OUT/ready.txt"
+  [ -z "$bad" ] || { echo "FAIL ready: $bad"; return 1; }
+  echo "all policies ready without the operator CRDs"
 }
 
 "$@"

@@ -91,3 +91,30 @@ is recorded as refuted, and the objective is not moved to fit it.
 - The EKS RTO stays an objective backed by live timings, not a drill: a
   timed rebuild on EKS costs a live session, and goes into the next one
   that has a BUDGET line anyway.
+
+## Postscript 2026-12-06: the bootstrap is one command
+
+The cut named in decision 4 is done: `scripts/bootstrap-gitops.sh` installs
+Argo CD, the projects and the root app at a release tag, labels the session
+(`--eks`), waits for the platform and, with `--model`, applies the model and
+waits for its first HTTP 200, timing each phase. `tests/dr-rebuild/run.sh`
+now calls it after `kind create`, so the monthly drill proves the path a live
+session takes. Manual steps left: the apply approval (change control), the
+one command, and the Grafana secret (off the RTO path). The EKS RTO is timed
+in live session A-031 (`docs/runbooks/live-a031.md`).
+
+
+## Postscript 2026-12-06 (evening): the drill caught a release that could not rebuild
+
+The v2.9.0 tag drill (run 47693084396) stopped at the policies app on all
+three runners: `require-signed-model` (D-0204) reports on VllmServices, the
+Kyverno reports controller had no read access to them, the policy stayed
+`ready=false`, Argo CD held the operator behind a Degraded app. #130's drill
+had not seen it because its Applications were still pinned to v2.8.0, which
+lacks the policy. Fixed in v2.9.1 with an aggregated read-only ClusterRole
+(`gitops/policies/kyverno-reports-custom-resources.yaml`); `tests/provenance`
+now checks that every policy is ready on a cluster without the operator's
+CRDs, on every policy change. Its first run found the same gap on
+`karpenter-config-from-git` (NodePools, EC2NodeClasses): the same role
+covers it. On a release prep PR the drill skips (pins
+not tagged yet) and runs in full on the tag push, as bootstrap-order does.
