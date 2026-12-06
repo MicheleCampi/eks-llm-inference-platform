@@ -26,7 +26,8 @@ different cloud. EKS deploys the operator from its signed OCI chart
 (`oci://ghcr.io/michelecampi/charts/vllm-coldstart-operator`, version and
 digest pinned in [`gitops/apps/vllm-coldstart-operator.yaml`](gitops/apps/vllm-coldstart-operator.yaml)
 and [`ci/versions.env`](ci/versions.env); CI verifies the chart's cosign
-signature and SLSA attestation, Kyverno the image's at admission). The
+signature and SLSA attestation, Kyverno the image's at admission;
+[evidence](docs/evidence/operator-oci-chart-2026-12-06.md)). The
 operator serves a model on CPU (`gpu: 0` with `cpu` and `memory` set, since
 `v0.12.0`) and passes engine settings without a CLI flag through `spec.env`;
 GKE pins its own release in
