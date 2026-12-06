@@ -9,6 +9,8 @@ name: provenance
 # digest, an init container) must be refused. Runs when the policy, the
 # operator release (a Renovate bump must carry valid provenance) or the
 # Kyverno pins change, and every Monday: Sigstore's trust root rotates.
+# 8b model (D-0204): the same job admits the model weights verifier
+# (verify-model-verifier-provenance.yaml) only with its SLSA provenance.
 # Job chart: the operator chart Argo CD deploys from GHCR (ci/versions.env)
 # is the one the operator's release workflow signed and attested, and its tag
 # still points at the pinned digest. Argo CD does not verify chart signatures,
@@ -19,6 +21,7 @@ on:
   pull_request:
     paths:
       - gitops/policies/verify-operator-provenance.yaml
+      - gitops/policies/verify-model-verifier-provenance.yaml
       - gitops/apps/vllm-coldstart-operator.yaml
       - gitops/apps/kyverno.yaml
       - ci/versions.env

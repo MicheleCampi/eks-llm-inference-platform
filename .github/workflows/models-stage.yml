@@ -3,6 +3,14 @@
 # Run:ai Model Streamer instead of the Hub (finding F2 of live A-028). Run once
 # per revision, before a live session that serves it. The role can list, read
 # and write objects of that bucket only, from environment models-stage.
+# ROADMAP 8b model (D-0204): the files are checked against the Hub's digests
+# of the revision, signed with OpenSSF Model Signing (Sigstore keyless, this
+# workflow's identity on main) and model.sig goes next to them; the bucket is
+# then checked to hold exactly the signed set (S3 SHA-256, nothing added).
+# Model pods verify the signature again before vLLM starts (operator
+# spec.modelSignature, ADR-0033), so the identity below is what
+# tests/gameday/model.yaml names. Run from main only: from another ref the
+# signature names that ref and the pods refuse it.
 name: models-stage
 on:
   workflow_dispatch:
@@ -40,7 +48,15 @@ jobs:
       MODEL: ${{ inputs.model }}
       REVISION: ${{ inputs.revision }}
       BUCKET: michele-eks-llm-models
+      # The OpenSSF Model Signing CLI, the image and digest the operator's
+      # model-verify container runs (vllm-coldstart-operator src/main.rs).
+      OMS_IMAGE: ghcr.io/sigstore/model-transparency-cli:v1.1.1-minimal@sha256:edeb1f13e622daceddae2e4e3d54d74284455191efb213f741532aa3cffe37c0
+      SIGNER: https://github.com/MicheleCampi/eks-llm-inference-platform/.github/workflows/models-stage.yml@refs/heads/main
     steps:
+      - name: Run from main (the signer the model pods expect)
+        run: |
+          [ "$GITHUB_WORKFLOW_REF" = "MicheleCampi/eks-llm-inference-platform/.github/workflows/models-stage.yml@refs/heads/main" ] \
+            || { echo "::error::run from main: the signature would name $GITHUB_WORKFLOW_REF, which the model pods refuse"; exit 1; }
       - name: Account id masked from job start (secret AWS_ACCOUNT_ID)
         run: |
           [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo "::error::secret AWS_ACCOUNT_ID missing or not 12 digits: AWS_ROLE_ARN would print the account id in the log"; exit 1; }
@@ -70,6 +86,26 @@ jobs:
           echo "::add-mask::$acct"
           [ "$acct" = "$AWS_ACCOUNT_ID" ] || { echo "::error::secret AWS_ACCOUNT_ID is not the account of AWS_ROLE_ARN: masking would miss it"; exit 1; }
           /tmp/w/bin/python -I scripts/stage-model.py "$MODEL" "$REVISION" "$BUCKET" "$RUNNER_TEMP/staged"
+      - name: Sign the staged files (OpenSSF Model Signing, keyless, this workflow's identity)
+        # The signing certificate is issued to this job's OIDC identity and
+        # logged in the public Rekor: the log records this workflow, this
+        # repository (public) and the time, not the account or the bucket.
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/staged/model:/m" -e GITHUB_ACTIONS \
+            -e ACTIONS_ID_TOKEN_REQUEST_URL -e ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+            "$OMS_IMAGE" sign sigstore --use_ambient_credentials --signature /m/model.sig /m
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/staged/model"
+          docker run --rm -v "$RUNNER_TEMP/staged/model:/m:ro" "$OMS_IMAGE" verify sigstore \
+            --signature /m/model.sig --identity "$SIGNER" \
+            --identity_provider https://token.actions.githubusercontent.com /m
+      - name: Publish model.sig; the bucket holds exactly the signed set
+        env:
+          AWS_ROLE_ARN: ${{ vars.AWS_MODELS_STAGE_ROLE_ARN }}
+          AWS_ROLE_SESSION_NAME: gha-models-stage-${{ github.run_id }}
+          AWS_REGION: eu-west-1
+          AWS_DEFAULT_REGION: eu-west-1
+        run: |
+          /tmp/w/bin/python -I scripts/check-staged.py "$RUNNER_TEMP/staged"
           {
             echo "## Staged"
             echo '```json'
