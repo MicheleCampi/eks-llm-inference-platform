@@ -227,7 +227,9 @@ tag; everything else reconciles from Git.
   before vLLM starts (proven on kind in the operator's `model signature`
   workflow). The verifier image itself is admitted only with its SLSA
   provenance from Sigstore's release workflow
-  (`verify-model-verifier-provenance`, same test as above). Not covered: the
+  (`verify-model-verifier-provenance`, same test as above), and a
+  VllmService that reads the bucket must pin a revision and name that signer
+  (`require-signed-model`). Not covered: the
   model authors' own signature (none is published), a validly signed older
   revision copied under another prefix, models above 5 GB per file.
 - **Pool system for the platform only.** The managed node group carries the

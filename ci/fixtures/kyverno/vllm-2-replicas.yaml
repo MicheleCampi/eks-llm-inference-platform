@@ -1,6 +1,8 @@
 # Game day #1: the Deployment the operator v0.13.0 builds for
 # tests/gameday/model.yaml, 2 replicas (labels, selector, image and
-# requests as in its src/main.rs). With its PDB in the
+# requests as in its src/main.rs; since operator v0.23.0, ADR-0033, the
+# model-fetch and model-verify init containers of a signed model, with the
+# server's CPU and memory). With its PDB in the
 # context it must pass require-pdb; ci/validate-gitops.sh also checks it is
 # rejected when its pods are not selected by any PDB.
 apiVersion: apps/v1
@@ -17,6 +19,17 @@ spec:
     metadata:
       labels: {app: qwen-0-5b-cpu, app.kubernetes.io/managed-by: vllm-coldstart-operator}
     spec:
+      initContainers:
+        - name: model-fetch
+          image: docker.io/amazon/aws-cli:2.43.3@sha256:60216609894490414bd7b7e59738bd5fccbc885d131dd2d862c704766307c25d
+          resources:
+            requests: {cpu: "1", memory: 6Gi}
+            limits: {cpu: "1", memory: 6Gi}
+        - name: model-verify
+          image: ghcr.io/sigstore/model-transparency-cli:v1.1.1-minimal@sha256:edeb1f13e622daceddae2e4e3d54d74284455191efb213f741532aa3cffe37c0
+          resources:
+            requests: {cpu: "1", memory: 6Gi}
+            limits: {cpu: "1", memory: 6Gi}
       containers:
         - name: vllm
           image: docker.io/vllm/vllm-openai-cpu:v0.34.0-x86_64@sha256:b14c3a46a4b08852b32528643e070d57f3731cccb0fa33ef86d4f3b3f8ac36c4
