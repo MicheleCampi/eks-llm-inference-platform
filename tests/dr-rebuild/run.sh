@@ -15,8 +15,15 @@
 # experiments/weights-s3), staged BEFORE the clock starts: in this scenario
 # the bucket survives. Its staging time is recorded apart, as the cost of the
 # other scenario (bucket lost, revision staged again from the Hub).
+# Since operator 0.23.0 (D-0204) the bucket holds model.sig too and the model
+# pod verifies it before vLLM starts: the drill signs its staged copy as
+# models-stage.yml does (OpenSSF Model Signing, Sigstore keyless, this
+# workflow's OIDC identity, so it needs id-token: write) and the model names
+# this workflow as signer. Same chain, another identity: the identity of the
+# real bucket is held by gitops/policies/require-signed-model.yaml.
 # Usage: run.sh all. Needs docker, kind, kubectl, jq; PY with pyyaml, SPY with
-# scripts/stage-model.requirements.txt.
+# scripts/stage-model.requirements.txt; OMS_IMAGE (as in models-stage.yml) and
+# GitHub Actions OIDC (ACTIONS_ID_TOKEN_REQUEST_*, GITHUB_WORKFLOW_REF).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 eval "$(grep -E '^KIND_NODE_IMAGE=' experiments/prefix-routing/versions.env)"
@@ -27,6 +34,8 @@ OUT=${OUT:-tests/dr-rebuild/results}
 RTO_OBJECTIVE_S=${RTO_OBJECTIVE_S:-900}   # H2, written before the data (ADR 0004)
 MODEL=Qwen/Qwen2.5-0.5B-Instruct
 REVISION=$(sed -n 's|^  model: s3://[^/]*/[^/]*/||p' tests/gameday/model.yaml)
+: "${OMS_IMAGE:?OMS_IMAGE: the OpenSSF Model Signing image, by digest}" "${GITHUB_WORKFLOW_REF:?GitHub Actions OIDC needed to sign}"
+SIGNER="https://github.com/$GITHUB_WORKFLOW_REF"
 SEAWEEDFS_IMAGE=chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d
 PY=${PY:-python3}
 SPY=${SPY:-python3}
@@ -49,20 +58,27 @@ bucket() {
   local t0; t0=$(now)
   AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=eu-west-1 \
     "$SPY" -I scripts/stage-model.py "$MODEL" "$REVISION" models "$OUT" --endpoint http://127.0.0.1:8333 --create-bucket
+  docker run --rm -v "$PWD/$OUT/model:/m" -e GITHUB_ACTIONS -e ACTIONS_ID_TOKEN_REQUEST_URL -e ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+    "$OMS_IMAGE" sign sigstore --use_ambient_credentials --signature /m/model.sig /m
+  sudo chown -R "$(id -u):$(id -g)" "$OUT/model"
+  docker run --rm -v "$PWD/$OUT/model:/m:ro" "$OMS_IMAGE" verify sigstore --signature /m/model.sig \
+    --identity "$SIGNER" --identity_provider https://token.actions.githubusercontent.com /m
+  AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=eu-west-1 \
+    "$SPY" -I scripts/check-staged.py "$OUT" --endpoint http://127.0.0.1:8333
   STAGE_S=$(( $(now) - t0 ))
   S3_IP=$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' s3)
   URI=$("$PY" -c "import json;print(json.load(open('$OUT/staged.json'))['uri'])")
-  say "bucket staged in ${STAGE_S} s: $URI (server $S3_IP)"
+  say "bucket staged and signed in ${STAGE_S} s: $URI (server $S3_IP, signer $SIGNER)"
 }
 
 # tests/gameday/model.yaml as kind can run it: 1 replica (no PDB, no zone
 # spread: one node), the staged URI, the local S3 endpoint and its test keys
-# in place of Pod Identity. Everything else (image digest, flags, Hub off,
+# in place of Pod Identity, this workflow as signer. Everything else (image digest, flags, Hub off,
 # its own service account) is the file Git declares.
 model_manifest() {
-  "$PY" -I - "$URI" "$S3_IP" > "$OUT/model.yaml" <<'EOF'
+  "$PY" -I - "$URI" "$S3_IP" "$SIGNER" > "$OUT/model.yaml" <<'EOF'
 import sys, yaml
-uri, ip = sys.argv[1], sys.argv[2]
+uri, ip, signer = sys.argv[1], sys.argv[2], sys.argv[3]
 docs = [d for d in yaml.safe_load_all(open("tests/gameday/model.yaml")) if d]
 out = []
 for d in docs:
@@ -73,6 +89,7 @@ for d in docs:
         s["model"] = uri
         s["replicas"] = 1
         s.pop("zoneSpread", None)
+        s["modelSignature"]["identity"] = signer
         s["env"] += [{"name": n, "value": v} for n, v in [
             ("AWS_ENDPOINT_URL", f"http://{ip}:8333"), ("AWS_ACCESS_KEY_ID", "test"),
             ("AWS_SECRET_ACCESS_KEY", "test"), ("RUNAI_STREAMER_S3_USE_VIRTUAL_ADDRESSING", "0"),

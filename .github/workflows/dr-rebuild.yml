@@ -11,6 +11,8 @@ on:
   pull_request:
     paths:
       - tests/dr-rebuild/**
+      # The model the drill serves (signature since operator 0.23.0).
+      - tests/gameday/model.yaml
       - .github/workflows/dr-rebuild.yml
       # The operator's source (OCI chart since 0.22.0) and the project that
       # allows it: a real Argo CD sync proves the change before merge.
@@ -24,6 +26,8 @@ on:
 
 permissions:
   contents: read
+  # The drill signs its staged weights (Sigstore keyless), as models-stage.yml.
+  id-token: write
 
 concurrency:
   group: dr-rebuild-${{ github.ref }}
@@ -32,6 +36,8 @@ concurrency:
 env:
   KIND_VERSION: v0.33.0
   KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+  # Same pin as models-stage.yml: the drill signs as the staging does.
+  OMS_IMAGE: ghcr.io/sigstore/model-transparency-cli:v1.1.1-minimal@sha256:edeb1f13e622daceddae2e4e3d54d74284455191efb213f741532aa3cffe37c0
 
 jobs:
   rebuild:
