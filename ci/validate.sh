@@ -30,5 +30,6 @@ grep -v 'AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}' .github/workflows/apply.
 if out=$("$PY" ci/check-account-mask.py "$NEG" 2>&1); then echo "neg-account-mask: NOT rejected"; exit 1; fi
 grep -q "job env AWS_ACCOUNT_ID is not" <<<"$out" || { echo "neg-account-mask: rejected for the wrong reason: $out"; exit 1; }
 echo "neg-account-mask: rejected as expected"
+bash ci/test-cleanup-cni-leftovers.sh
 bash ci/validate-gitops.sh
 echo "ALL PASS"

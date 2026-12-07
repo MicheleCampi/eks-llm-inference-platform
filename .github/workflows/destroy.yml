@@ -128,4 +128,16 @@ jobs:
             echo "::error::plan changed since approval ($got, approved $APPROVED): nothing applied"
             exit 1
           fi
-          terraform apply -input=false -no-color -lock-timeout=60s tfplan
+          # Live A-026 and A-031: a detached VPC CNI ENI and the EKS cluster
+          # security group (neither owned by Terraform) kept a private subnet
+          # alive and the destroy failed after 20 min. Next to the apply, every
+          # 30 s, scripts/cleanup-cni-leftovers.sh deletes only those two kinds
+          # in the Project VPC, and only once the cluster is not found; the
+          # subnet deletion, which AWS retries, then goes through.
+          terraform apply -input=false -no-color -lock-timeout=60s tfplan &
+          tf=$!
+          while kill -0 "$tf" 2>/dev/null; do
+            sleep 30
+            bash scripts/cleanup-cni-leftovers.sh llm-inference
+          done
+          wait "$tf"
