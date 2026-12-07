@@ -118,3 +118,13 @@ CRDs, on every policy change. Its first run found the same gap on
 `karpenter-config-from-git` (NodePools, EC2NodeClasses): the same role
 covers it. On a release prep PR the drill skips (pins
 not tagged yet) and runs in full on the tag push, as bootstrap-order does.
+
+## Postscript 2026-12-07: the EKS RTO measured
+
+Live session A-031 ([evidence](../evidence/live-a031-2026-12-07.md)) rebuilt
+v2.9.1 on EKS from nothing to the first HTTP 200 in **21 min 28 s** (one
+sample), against the 45 min objective; 19 min 49 s without the two human
+waits. The apply is 53 % of it (11 min 22 s), the one-command bootstrap 39 %
+(8 min 27 s), the human waits 8 %. The objective stays 45 min: one sample
+does not set a new one, and the margin covers a slower region day. The next
+cut is the apply, which only a warm standby (a cost decision) would remove.
