@@ -27,6 +27,8 @@ same pin-alloy-chart "$(yq '.spec.source.targetRevision' gitops/apps/alloy.yaml)
 same pin-ksm-chart "$(yq '.spec.source.targetRevision' gitops/apps/kube-state-metrics.yaml)" "$KSM_CHART_VERSION"
 same pin-kyverno-chart "$(yq '.spec.source.targetRevision' gitops/apps/kyverno.yaml)" "$KYVERNO_CHART_VERSION"
 same pin-karpenter-chart "$(yq '.spec.source.targetRevision' gitops/apps/karpenter.yaml)" "$KARPENTER_CHART_VERSION"
+same pin-operator-chart "$(yq '.spec.source.targetRevision' gitops/apps/vllm-coldstart-operator.yaml)" "$VCSO_CHART_VERSION"
+same pin-operator-chart-repo "$(yq '.spec.source.repoURL + "/" + .spec.source.chart' gitops/apps/vllm-coldstart-operator.yaml)" ghcr.io/michelecampi/charts/vllm-coldstart-operator
 
 echo "== charts and CRDs at the pinned SHA-256"
 pull() { # name repo version sha256
@@ -49,6 +51,13 @@ check chart-alloy retry pull alloy https://grafana.github.io/helm-charts "$ALLOY
 check chart-ksm retry pull kube-state-metrics https://prometheus-community.github.io/helm-charts "$KSM_CHART_VERSION" "$KSM_CHART_SHA256"
 check chart-kyverno retry pull kyverno https://kyverno.github.io/kyverno/ "$KYVERNO_CHART_VERSION" "$KYVERNO_CHART_SHA256"
 check chart-karpenter retry pull_oci karpenter oci://public.ecr.aws/karpenter/karpenter "$KARPENTER_CHART_VERSION" "$KARPENTER_CHART_SHA256"
+# The operator chart declares kubeVersion >=1.34: render it for the cluster's
+# own version (main.tf kubernetes_version), not for helm's built-in default.
+EKS_KV="$(sed -n 's/^ *kubernetes_version *= *"\([0-9.]*\)".*/\1/p' main.tf).0"
+# The operator chart (GHCR, signed; signature and tag->digest checked in
+# provenance.yml): unpacked once, every later operator check reads $W/op/chart.
+check chart-operator retry pull_oci vllm-coldstart-operator oci://ghcr.io/michelecampi/charts/vllm-coldstart-operator "$VCSO_CHART_VERSION" "$VCSO_CHART_SHA256"
+mkdir -p "$W/op" && tar xzf "$W/vllm-coldstart-operator-$VCSO_CHART_VERSION.tgz" -C "$W/op" 2>/dev/null && mv "$W/op/vllm-coldstart-operator" "$W/op/chart"
 check kyverno-cli retry sh -c "curl -fsSL '$KYVERNO_CLI_URL' -o '$W/kyv.tgz' && echo '$KYVERNO_CLI_SHA256  $W/kyv.tgz' | sha256sum -c - && tar xzf '$W/kyv.tgz' -C '$W' kyverno"
 check crd-argocd-app retry sh -c "curl -fsSL '$ARGOCD_APP_CRD_URL' -o '$W/argo-raw.yaml' && echo '$ARGOCD_APP_CRD_SHA256  $W/argo-raw.yaml' | sha256sum -c -"
 check crd-argocd-project retry sh -c "curl -fsSL '$ARGOCD_PROJECT_CRD_URL' -o '$W/argo-proj-raw.yaml' && echo '$ARGOCD_PROJECT_CRD_SHA256  $W/argo-proj-raw.yaml' | sha256sum -c -"
@@ -141,15 +150,17 @@ echo "== Kyverno policies: the platform complies, rendered with the values ArgoC
 # needs the registry and Sigstore, so it is proven in a real admission on kind
 # (.github/workflows/provenance.yml), and this job stays offline.
 mapfile -t VPOL < <(grep -l '^kind: ValidatingPolicy$' gitops/policies/*.yaml)
-[ "${#VPOL[@]}" -ge 7 ] || { echo "FAIL policies: found ${#VPOL[@]} ValidatingPolicy files, expected 7 or more"; fail=1; }
+[ "${#VPOL[@]}" -ge 8 ] || { echo "FAIL policies: found ${#VPOL[@]} ValidatingPolicy files, expected 8 or more"; fail=1; }
 KY=("$W/kyverno" apply "${VPOL[@]}" --context-file ci/fixtures/kyverno/pdb-context.yaml)
 yq '.spec.source.helm.valuesObject' gitops/apps/external-secrets.yaml > "$W/eso-values.yaml"
 helm template external-secrets "$W/external-secrets-$ESO_CHART_VERSION.tgz" -n external-secrets -f "$W/eso-values.yaml" > "$W/eso-deployed.yaml"
-OV=$(yq '.spec.source.targetRevision' gitops/apps/vllm-coldstart-operator.yaml)
-check operator-src retry sh -c "rm -rf '$W/op' && git clone -q --depth 1 --branch '$OV' https://github.com/MicheleCampi/vllm-coldstart-operator.git '$W/op'"
 # With the Application's values (example off, pool system), as Argo CD deploys it.
 yq '.spec.source.helm.valuesObject' gitops/apps/vllm-coldstart-operator.yaml > "$W/op-values.yaml"
-helm template vcso "$W/op/chart" -n vllm-operator-system -f "$W/op-values.yaml" > "$W/op-deployed.yaml"
+helm template vcso "$W/op/chart" -n vllm-operator-system --kube-version "$EKS_KV" -f "$W/op-values.yaml" > "$W/op-deployed.yaml"
+# The published chart runs the operator image by digest (operator ADR-0032 D1):
+# the digest the Kyverno provenance policy verifies, not a mutable tag.
+opimg=$(yq 'select(.kind == "Deployment") | .spec.template.spec.containers[0].image' "$W/op-deployed.yaml")
+if [[ $opimg =~ ^ghcr\.io/michelecampi/vllm-coldstart-operator:${VCSO_CHART_VERSION//./\\.}@sha256:[0-9a-f]{64}$ ]]; then pass "operator-image-by-digest ($opimg)"; else echo "FAIL operator-image-by-digest: $opimg"; fail=1; fi
 check platform-complies "${KY[@]}" --resource "$W/eso-deployed.yaml" --resource "$W/alloy-render.yaml" --resource "$W/op-deployed.yaml" --resource "$W/ksm-render.yaml"
 grep -h '^pass' "$W/platform-complies.log" | sed 's/^/  /'
 check exempt-namespace-ignored "${KY[@]}" --resource ci/fixtures/kyverno/exempt.yaml
@@ -223,8 +234,7 @@ expect_reject neg-root-finalizers "root does not ignore pre-delete-finalizer" "$
 { cat gitops/argocd/upstream/install-v3.6.2.yaml; echo "# tampered"; } > "$W/argocd-tampered.yaml"
 helm template kyverno "$W/kyverno-$KYVERNO_CHART_VERSION.tgz" -n kyverno --skip-tests > "$W/neg-chart/kyverno.yaml"
 echo "== AppProject platform: every cluster-scoped kind its apps create is whitelisted"
-OPV=$(yq '.spec.source.targetRevision' gitops/apps/vllm-coldstart-operator.yaml)
-check operator-render sh -c "rm -rf '$W/op' && git clone -q --depth 1 -b '$OPV' https://github.com/MicheleCampi/vllm-coldstart-operator '$W/op' && helm template vcso '$W/op/chart' -n vllm-operator-system --set example.enabled=false --include-crds > '$W/op-render.yaml'"
+check operator-render sh -c "helm template vcso '$W/op/chart' -n vllm-operator-system --kube-version '$EKS_KV' --set example.enabled=false --include-crds > '$W/op-render.yaml'"
 PK=("$W/eso-render.yaml" "$W/kyverno-render.yaml" "$W/karpenter-render.yaml" "$W/alloy-render.yaml" "$W/ksm-render.yaml" "$W/op-render.yaml" gitops/karpenter/*.yaml gitops/policies/*.yaml gitops/monitoring/*.yaml gitops/apps/*.yaml)
 check project-kinds "${CI_BIN:-$PWD/.ci-bin}/venv/bin/python" ci/check-project-kinds.py gitops/apps/projects.yaml platform "${PK[@]}"
 check release-pin "${CI_BIN:-$PWD/.ci-bin}/venv/bin/python" ci/check-release-pin.py https://github.com/MicheleCampi/eks-llm-inference-platform gitops/root-app.yaml gitops/apps/*.yaml
@@ -257,6 +267,11 @@ check gameday-probe-complies "${KY[@]}" --resource tests/gameday/probe.yaml
 # Two probes since A-030 (F3): require-pdb evaluated and passed on the probe.
 grep -q 'pass: 4, fail: 0, warn: 0, error: 0' "$W/gameday-probe-complies.log" || { echo "FAIL gameday-probe-complies: require-pdb not evaluated or not passed"; fail=1; }
 check gameday-model-complies "${KY[@]}" --resource tests/gameday/model.yaml
+# 8b model (D-0204): require-signed-model evaluated and passed on the game day
+# model (weights from the models bucket, signed by models-stage on main).
+grep -q 'pass: 1, fail: 0, warn: 0, error: 0' "$W/gameday-model-complies.log" || { echo "FAIL gameday-model-complies: require-signed-model not evaluated or not passed"; fail=1; }
+check model-signed-complies "${KY[@]}" --resource ci/fixtures/kyverno/model-signed.yaml
+grep -q 'pass: 1, fail: 0, warn: 0, error: 0' "$W/model-signed-complies.log" || { echo "FAIL model-signed-complies: require-signed-model not evaluated or not passed"; fail=1; }
 # Live A-022 A/B (docs/runbooks/live-a022.md): both releases, valid for the
 # operator release Argo CD deploys and admitted, with NODE as the runbook
 # replaces it (a node name) and with the nodeName line deleted (first run).
@@ -281,18 +296,20 @@ check gameday-sli python3 -I ci/test-gameday-sli.py
 # deploys and admitted; the Deployment the operator builds for it at 2
 # replicas admitted because its PDB selects its pods; the router-path probe
 # admitted outside pool system; and the router itself, as each arm installs
-# it (chart v1.0.0 by SHA-256, and main at ROUTER_MAIN_COMMIT), with the
-# client label run.sh patches in.
+# it (release chart ROUTER_VERSION by SHA-256, and main at ROUTER_MAIN_COMMIT),
+# with the client label run.sh patches in; the release chart renders the
+# upstream idle timeout of versions.env from its own value (envoy-idle.sh).
 ev() { sed -n "s/^$1=//p" experiments/prefix-routing/versions.env; }  # read, not sourced: its names (NS, MODEL) must not leak into this script
 ROUTER_CHART=$(ev ROUTER_CHART) ROUTER_VERSION=$(ev ROUTER_VERSION) EPP_IMAGE_TAG=$(ev EPP_IMAGE_TAG) ENVOY_IMAGE=$(ev ENVOY_IMAGE)
 ROUTER_MAIN_COMMIT=$(ev ROUTER_MAIN_COMMIT) ROUTER_MAIN_ENVOY_IMAGE=$(ev ROUTER_MAIN_ENVOY_IMAGE) ROUTER_MAIN_EPP_IMAGE_REMOTE=$(ev ROUTER_MAIN_EPP_IMAGE_REMOTE)
+ENVOY_UPSTREAM_IDLE_S=$(ev ENVOY_UPSTREAM_IDLE_S)
 check a025-schema "${KC[@]}" experiments/prefix-routing/eks/model.yaml experiments/prefix-routing/eks/probe-router.yaml
 check a025-model-complies "${KY[@]}" --resource experiments/prefix-routing/eks/model.yaml
 check a025-probe-router-complies "${KY[@]}" --resource experiments/prefix-routing/eks/probe-router.yaml
 sed 's/qwen-0-5b-cpu/qwen-prefix/g; s/inference-test/inference-bench/g' ci/fixtures/kyverno/vllm-2-replicas.yaml > "$W/a025-op-deploy.yaml"
 check a025-model-2-replicas "${KY[@]}" --resource "$W/a025-op-deploy.yaml"
 grep -q 'pass: 4, fail: 0, warn: 0, error: 0' "$W/a025-model-2-replicas.log" || { echo "FAIL a025-model-2-replicas: require-pdb not evaluated or not passed"; fail=1; }
-ROUTER_CHART_SHA256=c4787dcda88cae57124d8eaf7672d56e9993ce25d6ce62d8a5f71097640c09d3  # OCI layer digest of v1.0.0, read 2026-11-25
+ROUTER_CHART_SHA256=ff5953e9819df82dbb6f88e6b45274c76004653675a2928712bc2386f6c6291b  # OCI layer digest of v1.1.0, read 2026-12-05
 mkdir -p "$W/router"
 router_chart() {  # OCI, anonymous; the tgz must be the pinned layer
   DOCKER_CONFIG="$W/router" HELM_REGISTRY_CONFIG="$W/router/none.json" helm pull "$ROUTER_CHART" --version "$ROUTER_VERSION" -d "$W/router" >/dev/null &&
@@ -309,7 +326,7 @@ img=${ROUTER_MAIN_EPP_IMAGE_REMOTE%%:*}
 for arm in prefix legacy ea; do
   if [ "$arm" = prefix ]; then
     src=("$(ls "$W"/router/llm-d-router-standalone-*.tgz 2>/dev/null | head -1)")
-    hs=(--set router.epp.image.tag="$EPP_IMAGE_TAG" --set router.proxy.image="$ENVOY_IMAGE")
+    hs=(--set router.epp.image.tag="$EPP_IMAGE_TAG" --set router.proxy.image="$ENVOY_IMAGE" --set "router.proxy.upstreamIdleTimeout=${ENVOY_UPSTREAM_IDLE_S}s")
   else
     src=("$W/llmd/config/charts/llm-d-router-standalone")
     hs=(--set router.epp.image.registry="${img%/*}" --set router.epp.image.repository="${img##*/}" --set router.epp.image.tag="${ROUTER_MAIN_EPP_IMAGE_REMOTE#*:}" --set router.proxy.image="$ROUTER_MAIN_ENVOY_IMAGE")
@@ -322,6 +339,9 @@ for arm in prefix legacy ea; do
   check "a025-router-$arm-complies" "${KY[@]}" --resource "$W/a025-router-$arm-deploy.yaml"
   check "a025-router-$arm-anti-affinity" sh -c "yq -e 'select(.kind == \"Deployment\").spec.template.spec.affinity.podAntiAffinity' '$W/a025-router-$arm.yaml' >/dev/null"
 done
+# The release chart sets the upstream idle timeout itself (llm-d-router #4813):
+# both upstream clusters carry ENVOY_UPSTREAM_IDLE_S, so envoy_upstream_idle_check holds.
+check a025-router-prefix-idle-timeout sh -c "yq 'select(.kind == \"ConfigMap\" and .data[\"envoy.yaml\"] != null) | .data[\"envoy.yaml\"]' '$W/a025-router-prefix.yaml' | yq -e '[.static_resources.clusters[] | select(.name == \"original_destination_cluster\" or .name == \"inference_pool_fallback\") | .typed_extension_protocol_options[\"envoy.extensions.upstreams.http.v3.HttpProtocolOptions\"].common_http_protocol_options.idle_timeout] | join(\",\") == \"${ENVOY_UPSTREAM_IDLE_S}s,${ENVOY_UPSTREAM_IDLE_S}s\"' >/dev/null"
 # Live A-026 (docs/runbooks/live-a026.md, experiments/keepalive-race/EKS.md):
 # the 1-replica VllmService of each race arm, valid and admitted; the client
 # pod admitted; the router of A-025's legacy arm, now in front of qwen-race,
@@ -343,7 +363,7 @@ grep -q 'fail: 0, warn: 0, error: 0' "$W/system-pool-probe.log" || { echo "FAIL 
 check system-pool-platform "${CI_BIN:-$PWD/.ci-bin}/venv/bin/python" ci/check-system-pool.py modules/eks/addons/metrics-server.json "$W"/charts/*.yaml
 sed -n '$p' "$W/system-pool-platform.log" | sed 's/^/  /'
 yq 'del(.spec.source.helm.valuesObject.tolerations)' gitops/apps/vllm-coldstart-operator.yaml | yq '.spec.source.helm.valuesObject' > "$W/neg-op-values.yaml"
-helm template vcso "$W/op/chart" -n vllm-operator-system -f "$W/neg-op-values.yaml" > "$W/neg-op.yaml"
+helm template vcso "$W/op/chart" -n vllm-operator-system --kube-version "$EKS_KV" -f "$W/neg-op-values.yaml" > "$W/neg-op.yaml"
 expect_reject neg-system-pool-no-toleration "Deployment/vcso-vllm-coldstart-operator: no CriticalAddonsOnly toleration" "${CI_BIN:-$PWD/.ci-bin}/venv/bin/python" ci/check-system-pool.py modules/eks/addons/metrics-server.json "$W/neg-op.yaml"
 echo "== self-test: each case must be rejected for the reason named"
 sed 's/targetRevision: v[0-9.]*/targetRevision: main/' gitops/apps/policies.yaml > "$W/neg-pin.yaml"
@@ -427,6 +447,10 @@ expect_reject neg-policy-team-mismatch "must equal the namespace name" "${KY[@]}
 expect_reject neg-policy-team-missing "namespaces must carry" "${KY[@]}" --resource ci/fixtures/kyverno/team-label-missing.yaml
 expect_reject neg-policy-system-pool-team "pool system is reserved for platform controllers" "${KY[@]}" --resource ci/fixtures/kyverno/system-pool-team.yaml
 expect_reject neg-policy-system-pool-wildcard "pool system is reserved for platform controllers" "${KY[@]}" --resource ci/fixtures/kyverno/system-pool-wildcard.yaml
+expect_reject neg-model-unsigned "staging workflow on main as identity" "${KY[@]}" --resource ci/fixtures/kyverno/model-unsigned.yaml
+expect_reject neg-model-other-signer "staging workflow on main as identity" "${KY[@]}" --resource ci/fixtures/kyverno/model-other-signer.yaml
+expect_reject neg-model-other-issuer "staging workflow on main as identity" "${KY[@]}" --resource ci/fixtures/kyverno/model-other-issuer.yaml
+expect_reject neg-model-unpinned "must name a pinned revision" "${KY[@]}" --resource ci/fixtures/kyverno/model-unpinned.yaml
 expect_reject neg-karpenter-config-by-hand "denied for kubernetes-admin" "${KY[@]}" -u ci/fixtures/kyverno/userinfo-human.yaml "${KPOL[@]}"
 expect_reject neg-platform-without-requests "require-requests -> resource external-secrets/Deployment/external-secrets" "${KY[@]}" --resource "$W/eso-render.yaml"
 expect_reject neg-chart-sha256 "sha256 mismatch: alloy-$ALLOY_CHART_VERSION" pull alloy https://grafana.github.io/helm-charts "$ALLOY_CHART_VERSION" 0000000000000000000000000000000000000000000000000000000000000000

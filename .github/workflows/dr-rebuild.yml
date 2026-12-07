@@ -1,0 +1,99 @@
+name: dr-rebuild
+
+# Disaster recovery drill (ADR 0004): the cluster is lost, Git and the models
+# bucket survive. Rebuilds the serving path from nothing on kind (cost 0) and
+# times it to the first HTTP 200: the measured RTO of the GitOps part.
+# Three cold runners per run, so the spread is read too (H4). Monthly, on every
+# release tag, and by hand: a recovery path that is not exercised is not a
+# recovery path.
+
+on:
+  pull_request:
+    paths:
+      - tests/dr-rebuild/**
+      # The model the drill serves (signature since operator 0.23.0).
+      - tests/gameday/model.yaml
+      - .github/workflows/dr-rebuild.yml
+      # The one-command bootstrap a live session runs on EKS after apply.
+      - scripts/bootstrap-gitops.sh
+      # The operator's source (OCI chart since 0.22.0) and the project that
+      # allows it: a real Argo CD sync proves the change before merge.
+      - gitops/apps/vllm-coldstart-operator.yaml
+      - gitops/apps/projects.yaml
+  push:
+    tags: ['v*']
+  schedule:
+    - cron: '17 6 3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # The drill signs its staged weights (Sigstore keyless), as models-stage.yml.
+  id-token: write
+
+concurrency:
+  group: dr-rebuild-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KIND_VERSION: v0.33.0
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+  # Same pin as models-stage.yml: the drill signs as the staging does.
+  OMS_IMAGE: ghcr.io/sigstore/model-transparency-cli:v1.1.1-minimal@sha256:edeb1f13e622daceddae2e4e3d54d74284455191efb213f741532aa3cffe37c0
+
+jobs:
+  rebuild:
+    name: rebuild from Git (rep ${{ matrix.rep }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        rep: [1, 2, 3]
+    env:
+      # The job holds an OIDC token (id-token: write, for Sigstore only: it
+      # assumes no AWS role). ci/check-account-mask.py still asks every such
+      # job to mask the account id from its start, so that an AWS step added
+      # later cannot print it.
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+    steps:
+      - name: Account id masked from job start (secret AWS_ACCOUNT_ID)
+        run: |
+          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo "::error::secret AWS_ACCOUNT_ID missing or not 12 digits: an OIDC job must mask the account id from its start"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned tools (inference-platform-ci; kind by SHA-256)
+        run: |
+          bash ci/install-tools.sh > /dev/null
+          echo "$PWD/.ci-bin" >> "$GITHUB_PATH"
+          curl -fsSLo /tmp/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          echo "$KIND_SHA256  /tmp/kind" | sha256sum -c -
+          sudo install /tmp/kind /usr/local/bin/kind
+          python3 -m venv /tmp/w && /tmp/w/bin/pip install -q -r scripts/stage-model.requirements.txt
+      - name: Rebuild and time it
+        env:
+          # The commit Argo CD fetches: the pull request's head, which is on
+          # GitHub (the merge commit of the checkout is not).
+          REV: ${{ github.event.pull_request.head.sha || github.sha }}
+          REP: ${{ matrix.rep }}
+          PY: ${{ github.workspace }}/.ci-bin/venv/bin/python
+          SPY: /tmp/w/bin/python
+        run: bash tests/dr-rebuild/run.sh all
+      - name: Cluster state on failure
+        if: failure()
+        timeout-minutes: 3
+        run: |
+          kubectl -n argocd get applications -o wide || true
+          kubectl get pods -A -o wide || true
+          # Which resource of an unhealthy app, and why (v2.9.0 tag drill: policies Degraded).
+          kubectl -n argocd get applications -o json | jq -r '.items[] | .metadata.name as $a | .status.resources[]? | select(.health.status != null and .health.status != "Healthy") | "\($a) \(.kind)/\(.name) \(.health.status) \(.health.message // "")"' || true
+          kubectl get validatingpolicies,imagevalidatingpolicies -o json | jq -r '.items[] | "\(.kind)/\(.metadata.name) ready=\(.status.conditionStatus.ready) \([.status.conditionStatus.conditions[]? | "\(.type)=\(.status): \(.message)"] | join("; "))"' || true
+          kubectl -n inference-test describe pods || true
+          kubectl -n inference-test logs -l app=qwen-0-5b-cpu --tail=80 || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: dr-rebuild-rep${{ matrix.rep }}
+          path: tests/dr-rebuild/results/
+          retention-days: 30

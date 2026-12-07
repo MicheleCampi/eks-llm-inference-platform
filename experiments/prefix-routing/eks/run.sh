@@ -50,7 +50,8 @@ router_up() {
   case "$arm" in
     prefix|random)
       helm upgrade -i router "$ROUTER_CHART" --version "$ROUTER_VERSION" "${common[@]}" \
-        --set router.epp.image.tag="$EPP_IMAGE_TAG" --set router.proxy.image="$ENVOY_IMAGE" >/dev/null ;;
+        --set router.epp.image.tag="$EPP_IMAGE_TAG" --set router.proxy.image="$ENVOY_IMAGE" "${ENVOY_IDLE_SET[@]}" >/dev/null
+      envoy_upstream_idle_check "$ns" | tee -a "$LOG" ;;
     legacy|ea)
       [ "$(git -C "${ROUTER_SRC:?ROUTER_SRC: llm-d-router checkout}" rev-parse HEAD)" = "$ROUTER_MAIN_COMMIT" ] || { echo "ROUTER_SRC is not at $ROUTER_MAIN_COMMIT"; exit 1; }
       local img=${ROUTER_MAIN_EPP_IMAGE_REMOTE%%:*} ref=${ROUTER_MAIN_EPP_IMAGE_REMOTE#*:}
@@ -59,11 +60,11 @@ router_up() {
       helm dependency build --skip-refresh "$ROUTER_SRC/config/charts/llm-d-router-standalone" >/dev/null
       helm upgrade -i router "$ROUTER_SRC/config/charts/llm-d-router-standalone" "${common[@]}" \
         --set router.epp.image.registry="${img%/*}" --set router.epp.image.repository="${img##*/}" \
-        --set router.epp.image.tag="$ref" --set router.proxy.image="$ROUTER_MAIN_ENVOY_IMAGE" >/dev/null ;;
+        --set router.epp.image.tag="$ref" --set router.proxy.image="$ROUTER_MAIN_ENVOY_IMAGE" >/dev/null
+      # Before the label patch below, which rolls the pod and so loads it.
+      envoy_upstream_idle "$ns" | tee -a "$LOG" ;;
     *) echo "unknown router arm $arm"; exit 1 ;;
   esac
-  # Before the label patch below, which rolls the pod and so loads it.
-  envoy_upstream_idle "$ns" | tee -a "$LOG"
   kubectl -n "$ns" patch deploy router-epp --type merge \
     -p "{\"spec\":{\"template\":{\"metadata\":{\"labels\":{\"$CLIENT_LABEL\":\"$app\"}}}}}" >/dev/null
   kubectl -n "$ns" rollout status deploy/router-epp --timeout=300s | tee -a "$LOG"

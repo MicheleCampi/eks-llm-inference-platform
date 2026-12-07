@@ -67,8 +67,8 @@ router_up() {
   helm uninstall router -n "$NS" --wait >/dev/null 2>&1 || true
   helm upgrade -i router "$ROUTER_CHART" --version "$ROUTER_VERSION" -n "$NS" --wait --timeout 300s \
     -f "$PR/values/router.yaml" -f "$FG/values/pool.yaml" \
-    --set router.epp.image.tag="$EPP_IMAGE_TAG" --set router.proxy.image="$ENVOY_IMAGE" >/dev/null
-  envoy_upstream_idle "$NS" restart | tee -a "$LOG"
+    --set router.epp.image.tag="$EPP_IMAGE_TAG" --set router.proxy.image="$ENVOY_IMAGE" "${ENVOY_IDLE_SET[@]}" >/dev/null
+  envoy_upstream_idle_check "$NS" | tee -a "$LOG"
   k rollout status deploy/router-epp --timeout=300s | tee -a "$LOG"
   sleep 15
 }

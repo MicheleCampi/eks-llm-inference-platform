@@ -9,11 +9,21 @@ name: provenance
 # digest, an init container) must be refused. Runs when the policy, the
 # operator release (a Renovate bump must carry valid provenance) or the
 # Kyverno pins change, and every Monday: Sigstore's trust root rotates.
+# 8b model (D-0204): the same job admits the model weights verifier
+# (verify-model-verifier-provenance.yaml) only with its SLSA provenance.
+# Job chart: the operator chart Argo CD deploys from GHCR (ci/versions.env)
+# is the one the operator's release workflow signed and attested, and its tag
+# still points at the pinned digest. Argo CD does not verify chart signatures,
+# so this check gates the pin instead (the image inside is verified again at
+# admission by the policy above).
 
 on:
   pull_request:
     paths:
       - gitops/policies/verify-operator-provenance.yaml
+      - gitops/policies/verify-model-verifier-provenance.yaml
+      # Every policy must be ready on a fresh bootstrap (run.sh ready).
+      - gitops/policies/**
       - gitops/apps/vllm-coldstart-operator.yaml
       - gitops/apps/kyverno.yaml
       - ci/versions.env
@@ -54,6 +64,8 @@ jobs:
         run: bash tests/provenance/run.sh up
       - name: Cases
         run: bash tests/provenance/run.sh cases
+      - name: Every policy ready on a fresh bootstrap (no operator CRDs)
+        run: bash tests/provenance/run.sh ready
       - name: Cluster state on failure
         if: failure()
         timeout-minutes: 3
@@ -62,3 +74,17 @@ jobs:
           kubectl get mutatingwebhookconfigurations,validatingwebhookconfigurations || true
           kubectl -n kyverno get pods -o wide || true
           kubectl -n kyverno logs deploy/kyverno-admission-controller --tail=200 || true
+
+  chart:
+    name: operator chart (cosign signature and SLSA attestation of the pinned digest; tag not moved; other signer refused)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - name: Verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tests/provenance/chart.sh

@@ -49,6 +49,16 @@ job re-plans and applies only if the sha256 is the approved one. Then, locally:
 
 ## 3. GitOps bootstrap
 
+**Since v2.9.0, one command** does this whole section up to the platform
+Healthy (and, with `--model FILE`, to the model's first HTTP 200), with the
+session label; run it from optim-dev, the only address in
+`PUBLIC_ACCESS_CIDRS`:
+
+    scripts/bootstrap-gitops.sh --eks vX.Y.Z
+
+The DR drill runs the same script on kind every month. The steps below are
+what it does, kept for reading and for a partial rerun.
+
 Follow README "Run it": Argo CD (`kubectl apply -k gitops/argocd
 --server-side`), `projects.yaml`, then the root app. Then label the cluster
 with the session, read from the EKS cluster's own `Session` tag:

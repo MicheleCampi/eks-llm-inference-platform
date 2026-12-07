@@ -10,7 +10,7 @@ update and tags a release.
 |---|---|---|
 | Helm charts (ESO, Alloy, kube-state-metrics, Kyverno) | `gitops/apps/*.yaml` and `ci/versions.env` | Renovate, one PR per chart (both files) |
 | Karpenter chart | `gitops/apps/karpenter.yaml` | Renovate |
-| Operator release | `gitops/apps/vllm-coldstart-operator.yaml` | Renovate (git tags) |
+| Operator chart (OCI, GHCR, signed) | `gitops/apps/vllm-coldstart-operator.yaml` and `ci/versions.env` (version, manifest digest, SHA-256) | Renovate, one PR (both files) |
 | Argo CD | `ci/versions.env` CRD URLs | Renovate; manifest re-vendored by hand |
 | Kyverno CLI, Prometheus image | `ci/versions.env` | Renovate |
 | Images in tests and fixtures (vLLM CPU, curl, pause) | `tests/**`, `ci/fixtures/**` | Renovate (tag + digest) |
@@ -29,6 +29,7 @@ Renovate changes the version string. Some pins carry more than a string, and
 CI fails until the rest is done:
 
 - chart SHA-256 in `ci/versions.env`: `helm pull <chart> --repo <url> --version <v>` then `sha256sum`;
+- operator chart: `VCSO_CHART_SHA256` by hand (Renovate moves version and digest); `provenance` re-verifies the cosign signature and the SLSA attestation of the new digest;
 - Karpenter: re-vendor `ci/karpenter/cloudformation-<v>.yaml` and its SHA-256 in `ci/validate.sh`;
 - Argo CD: re-vendor `gitops/argocd/upstream/install-<v>.yaml`, the SHA-256 and the kustomization, and read the upgrade notes;
 - AMI: set `release_version` in `modules/eks/main.tf` to the same release.

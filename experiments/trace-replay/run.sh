@@ -200,11 +200,11 @@ arm)
   case "$arm" in
     service) url="http://model:8000" ;;
     router)
-      # The chart's default configuration at v1.0.0 (prefix-routing arm "prefix").
+      # The chart's default configuration of ROUTER_VERSION (prefix-routing arm "prefix").
       helm upgrade -i router "$ROUTER_CHART" --version "$ROUTER_VERSION" -n "$NS" --wait --timeout 300s \
         -f "$PR/values/router.yaml" -f "$PR/values/prefix.yaml" \
-        --set router.epp.image.tag="$EPP_IMAGE_TAG" --set router.proxy.image="$ENVOY_IMAGE" >/dev/null
-      envoy_upstream_idle "$NS" restart | tee -a "$LOG"
+        --set router.epp.image.tag="$EPP_IMAGE_TAG" --set router.proxy.image="$ENVOY_IMAGE" "${ENVOY_IDLE_SET[@]}" >/dev/null
+      envoy_upstream_idle_check "$NS" | tee -a "$LOG"
       k rollout status deploy/router-epp --timeout=300s | tee -a "$LOG"
       sleep 15
       url="http://router-epp:8081" ;;

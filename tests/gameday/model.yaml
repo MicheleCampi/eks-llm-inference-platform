@@ -49,6 +49,15 @@ spec:
   # EKS Pod Identity (modules/eks/models.tf); experiments/weights-s3 proves
   # the same serve on a runner. --served-model-name keeps the API model id.
   model: s3://michele-eks-llm-models/qwen--qwen2.5-0.5b-instruct/7ae557604adf67be50417f59c2c2f167def9a775
+  # ROADMAP 8b model (D-0204, operator 0.23.0 ADR-0033): the pod copies the
+  # prefix, verifies it against the OpenSSF Model Signing signature
+  # (model.sig, written by workflow models-stage on main) and vLLM serves the
+  # verified copy; unsigned, changed, added or removed files or another
+  # signer stop the pod before vLLM starts. Kyverno require-signed-model
+  # refuses this service without it. sizeLimit: the 0.99 GB copy on node disk.
+  modelSignature:
+    identity: https://github.com/MicheleCampi/eks-llm-inference-platform/.github/workflows/models-stage.yml@refs/heads/main
+    sizeLimit: 3Gi
   serviceAccountName: qwen-model-reader
   replicas: 2
   # One replica per zone, enforced (operator v0.15.0): a replacement stays

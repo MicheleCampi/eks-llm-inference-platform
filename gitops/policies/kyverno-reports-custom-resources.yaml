@@ -1,0 +1,27 @@
+# Kyverno reads the custom resources that policies match in background
+# (policy reports): VllmServices for require-signed-model, NodePools and
+# EC2NodeClasses for karpenter-config-from-git. Without this aggregated role
+# the reports controller lacks get/list/watch on them, the policy stays
+# ready=false (RBACPermissionsGranted=False), Argo CD reports the policies
+# app Degraded, and on a fresh cluster the sync waves stop before the
+# operator: the v2.9.0 tag drill (dr-rebuild run 47693084396) never reached
+# it. tests/provenance (step "ready") asserts every policy ready on a fresh
+# bootstrap. Aggregated into kyverno:reports-controller by the label, the
+# Kyverno documented way to extend its RBAC to custom resources. Read-only.
+# Kyverno checks RBAC, not CRD presence: the rules hold on kind too.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno:reports-controller:custom-resources
+  labels:
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+rules:
+  - apiGroups: [inference.michelecampi.dev]
+    resources: [vllmservices]
+    verbs: [get, list, watch]
+  - apiGroups: [karpenter.sh]
+    resources: [nodepools]
+    verbs: [get, list, watch]
+  - apiGroups: [karpenter.k8s.aws]
+    resources: [ec2nodeclasses]
+    verbs: [get, list, watch]

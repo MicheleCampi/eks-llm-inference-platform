@@ -22,9 +22,13 @@ AppProjects and the root Application, from a release tag.
 IaC-to-GitOps LLM inference platform on AWS EKS, the AWS counterpart of
 [gke-llm-inference-platform](https://github.com/MicheleCampi/gke-llm-inference-platform):
 the same operator project, deployed through an ArgoCD app-of-apps, on a
-different cloud. EKS pins the operator at release `v0.13.0`
-([`gitops/apps/vllm-coldstart-operator.yaml`](gitops/apps/vllm-coldstart-operator.yaml)),
-which serves a model on CPU (`gpu: 0` with `cpu` and `memory` set, since
+different cloud. EKS deploys the operator from its signed OCI chart
+(`oci://ghcr.io/michelecampi/charts/vllm-coldstart-operator`, version and
+digest pinned in [`gitops/apps/vllm-coldstart-operator.yaml`](gitops/apps/vllm-coldstart-operator.yaml)
+and [`ci/versions.env`](ci/versions.env); CI verifies the chart's cosign
+signature and SLSA attestation, Kyverno the image's at admission;
+[evidence](docs/evidence/operator-oci-chart-2026-12-06.md)). The
+operator serves a model on CPU (`gpu: 0` with `cpu` and `memory` set, since
 `v0.12.0`) and passes engine settings without a CLI flag through `spec.env`;
 GKE pins its own release in
 [`argocd/apps/operator.yaml`](https://github.com/MicheleCampi/gke-llm-inference-platform/blob/main/argocd/apps/operator.yaml).
@@ -211,6 +215,23 @@ tag; everything else reconciles from Git.
   kind on every policy, operator or Kyverno change and weekly
   (`.github/workflows/provenance.yml`, `tests/provenance/run.sh`). Not yet
   applied live; third-party images (vLLM, Argo CD, Karpenter) are not covered.
+- **Model weights signed at staging, verified before load** (ROADMAP 8b
+  model, D-0204). Workflow `models-stage` checks every file against the
+  Hub's own digests of the revision, signs the set with OpenSSF Model Signing
+  (`model_signing`, Sigstore keyless, the workflow's identity on `main`),
+  puts `model.sig` next to the weights and checks the bucket holds exactly
+  the signed set (S3 SHA-256 per object, nothing added). The model pods
+  (operator `spec.modelSignature`, ADR-0033 of vllm-coldstart-operator) copy
+  the prefix, verify it against that identity and serve the verified copy:
+  unsigned, changed, added or removed files and another signer are refused
+  before vLLM starts (proven on kind in the operator's `model signature`
+  workflow). The verifier image itself is admitted only with its SLSA
+  provenance from Sigstore's release workflow
+  (`verify-model-verifier-provenance`, same test as above), and a
+  VllmService that reads the bucket must pin a revision and name that signer
+  (`require-signed-model`). Not covered: the
+  model authors' own signature (none is published), a validly signed older
+  revision copied under another prefix, models above 5 GB per file.
 - **Pool system for the platform only.** The managed node group carries the
   taint `CriticalAddonsOnly=true:NoSchedule`, the EKS convention for an add-on
   node group. Every platform workload (Argo CD, Karpenter, ESO, Kyverno and its
@@ -464,6 +485,11 @@ Known and accepted for this project; each would be closed before production.
   Ready 48 s and p50 about 2.2 s in both; operator control plane about 20
   times smaller, NetworkPolicy by default), and when Kueue is worth it:
   [ADR 0002](docs/adr/0002-own-operator-or-kserve.md).
+- Disaster recovery: the cluster is rebuilt from Git and the versioned
+  buckets, no cluster backup; RTO 45 min and RPO 0 for cluster loss, region
+  loss declared out of scope. A drill rebuilds the serving path on kind
+  every month and on every tag: 298-310 s from empty to the first HTTP 200,
+  3 of 3 runs: [ADR 0004](docs/adr/0004-disaster-recovery.md).
 - Prefix-aware routing, measured on kind in CI at zero cost: llm-d-router
   v1.0.0 with its default configuration, in front of 2 vLLM CPU v0.34.0
   replicas, against a plain Service on the same pods and load. Prefix-cache

@@ -10,12 +10,19 @@ metadata:
 spec:
   project: platform
   source:
-    repoURL: https://github.com/MicheleCampi/vllm-coldstart-operator
-    targetRevision: v0.20.0
-    path: chart
+    # The signed OCI chart the operator's release workflow publishes
+    # (operator ADR-0032): the image inside is pinned by digest, the chart
+    # digest is pinned and its cosign signature verified in CI
+    # (ci/versions.env, .github/workflows/provenance.yml). Same form as
+    # karpenter.yaml: OCI repo without scheme, no repository Secret (public).
+    chart: vllm-coldstart-operator
+    repoURL: ghcr.io/michelecampi/charts
+    targetRevision: 0.23.0
     helm:
       releaseName: vcso
       valuesObject:
+        # Default since chart 0.22.0; kept explicit, so a chart default
+        # flip cannot start a model on the system pool.
         example: {enabled: false}
         # Pool system, tainted CriticalAddonsOnly (modules/eks/main.tf);
         # values added in operator v0.14.0.
