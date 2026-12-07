@@ -1,7 +1,8 @@
 # Live session A-031: the rebuild timed on EKS, serving signed weights
 
-Written 2026-12-06, before the session (a weekday, apply approved from
-16:30 UTC). ADR 0004 left two things to a live session:
+Written 2026-12-06, before the session (a weekday; the "from 16:30 UTC"
+first written here had no technical reason for this session, which has no
+drift step, so it ran on Monday 2026-12-07 from 08:46 UTC). ADR 0004 left two things to a live session:
 
 - **The EKS RTO is an objective, not a measurement** (45 min from the
   decision to rebuild to the first HTTP 200 of the model). The drill on kind
@@ -64,7 +65,7 @@ port-forward` to the Service (one endpoint), as in the drill.
 
     cd ~/eks && git fetch --tags && git checkout -q v2.9.1 && git log -1 --format='%h %s' && grep -c 'targetRevision: v2.9.1' gitops/root-app.yaml gitops/apps/*.yaml | grep -v ':0' | wc -l
 
-Expected: `6`. Then the bucket still has the signed revision:
+Expected: `5` (files; `team-demo.yaml` holds two of the six pins). Then the bucket still has the signed revision:
 
     aws s3 ls s3://michele-eks-llm-models/qwen--qwen2.5-0.5b-instruct/7ae557604adf67be50417f59c2c2f167def9a775/ | grep -c 'model.sig'
 
