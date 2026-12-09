@@ -3,6 +3,7 @@
 # in platform-notes (hourly list price x hours, cap there). From optim-dev:
 #   export HCLOUD_TOKEN=...   (Hetzner Console > project > Security > API tokens, read & write)
 #   terraform init && terraform apply
+# If the apply fails with resource_unavailable (no CX53 capacity), retry-apply.sh.
 # State in the platform's state bucket (as observability/terraform), so the
 # VM is never orphaned by a lost laptop or a wiped checkout.
 terraform {
