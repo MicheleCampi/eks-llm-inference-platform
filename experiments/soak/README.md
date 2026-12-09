@@ -353,4 +353,4 @@ calendar sealed (amendment 3, hash only) -> start.
 
 (none yet; the soak has not started. Before the start, on 9 December, the
 pager, the status page, the weekly reports, change management and the data
-residency note were added: eks pull request after #138.)
+residency note were added: eks pull request #138.)
