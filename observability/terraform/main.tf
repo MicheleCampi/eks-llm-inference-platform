@@ -73,23 +73,20 @@ resource "grafana_notification_policy" "this" {
   group_by      = ["alertname", "nodepool"]
 
   # Soak pages also go to the phone through Grafana IRM, then on to the email
-  # route below (continue). Only while the IRM integration URL is set.
-  dynamic "policy" {
-    for_each = local.irm ? [1] : []
-    content {
-      matcher {
-        label = "alertname"
-        match = "=~"
-        value = "Soak.*"
-      }
-      matcher {
-        label = "severity"
-        match = "="
-        value = "page"
-      }
-      contact_point = grafana_contact_point.irm[0].name
-      continue      = true
+  # route below (continue).
+  policy {
+    matcher {
+      label = "alertname"
+      match = "=~"
+      value = "Soak.*"
     }
+    matcher {
+      label = "severity"
+      match = "="
+      value = "page"
+    }
+    contact_point = grafana_contact_point.irm.name
+    continue      = true
   }
 
   policy {
@@ -102,26 +99,59 @@ resource "grafana_notification_policy" "this" {
   }
 }
 
-# The soak's pager (experiments/soak/README.md, "On-call"): a Grafana IRM
-# integration of type Grafana Alerting, created by hand in IRM, whose URL is
-# the secret ONCALL_IRM_URL. IRM sends a push to the phone, records the
-# acknowledgement time (MTTA) and escalates. Empty: no contact point, no route.
-variable "oncall_irm_url" {
-  description = "URL of the Grafana IRM integration that pages the phone; empty for none."
+# The soak's pager (experiments/soak/README.md, "On-call"), as code: Grafana
+# IRM pushes to the phone of the person on call (mobile app, no SMS or call,
+# no phone number anywhere), repeats every 5 minutes until acknowledged, and
+# records the acknowledgement time (MTTA). The provider reaches IRM with the
+# same service account token as the rest (GRAFANA_AUTH) and the stack's IRM API
+# URL (GRAFANA_ONCALL_URL, from IRM > Settings > Admin & API).
+variable "oncall_username" {
+  description = "Grafana username of the person on call during the soak."
   type        = string
-  sensitive   = true
-  default     = ""
+  default     = "michelecampi"
 }
 
-locals {
-  irm = nonsensitive(var.oncall_irm_url != "")
+data "grafana_oncall_user" "oncall" {
+  username = var.oncall_username
+}
+
+resource "grafana_oncall_escalation_chain" "soak" {
+  name = "soak-pager-code"
+}
+
+resource "grafana_oncall_escalation" "notify" {
+  escalation_chain_id = grafana_oncall_escalation_chain.soak.id
+  type                = "notify_persons"
+  persons_to_notify   = [data.grafana_oncall_user.oncall.id]
+  important           = true
+  position            = 0
+}
+
+resource "grafana_oncall_escalation" "wait" {
+  escalation_chain_id = grafana_oncall_escalation_chain.soak.id
+  type                = "wait"
+  duration            = 300
+  position            = 1
+}
+
+resource "grafana_oncall_escalation" "repeat" {
+  escalation_chain_id = grafana_oncall_escalation_chain.soak.id
+  type                = "repeat_escalation"
+  position            = 2
+}
+
+resource "grafana_oncall_integration" "soak" {
+  name = "soak-pager-code"
+  type = "grafana_alerting"
+  default_route {
+    escalation_chain_id = grafana_oncall_escalation_chain.soak.id
+  }
 }
 
 resource "grafana_contact_point" "irm" {
-  count = local.irm ? 1 : 0
-  name  = "platform-oncall-irm"
+  name = "platform-oncall-irm"
   oncall {
-    url = var.oncall_irm_url
+    url = grafana_oncall_integration.soak.link
   }
 }
 

@@ -57,7 +57,7 @@ jobs:
           GRAFANA_AUTH: ${{ secrets.GRAFANA_TOKEN }}
           TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
           TF_VAR_oncall_email: ${{ secrets.ONCALL_EMAIL }}
-          TF_VAR_oncall_irm_url: ${{ secrets.ONCALL_IRM_URL }}
+          GRAFANA_ONCALL_URL: ${{ vars.GRAFANA_ONCALL_URL }}
           TF_VAR_prom_datasource_uid: ${{ vars.GRAFANA_PROM_DATASOURCE_UID }}
         run: |
           acct=$(aws sts get-caller-identity --query Account --output text)
@@ -121,7 +121,7 @@ jobs:
           GRAFANA_AUTH: ${{ secrets.GRAFANA_TOKEN }}
           TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
           TF_VAR_oncall_email: ${{ secrets.ONCALL_EMAIL }}
-          TF_VAR_oncall_irm_url: ${{ secrets.ONCALL_IRM_URL }}
+          GRAFANA_ONCALL_URL: ${{ vars.GRAFANA_ONCALL_URL }}
           TF_VAR_prom_datasource_uid: ${{ vars.GRAFANA_PROM_DATASOURCE_UID }}
           PROM_DS_UID: ${{ vars.GRAFANA_PROM_DATASOURCE_UID }}
           APPROVED: ${{ needs.plan.outputs.changes }}
