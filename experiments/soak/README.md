@@ -88,8 +88,11 @@ retention) and writes to the shared Grafana Cloud stack with a token of its
 own access policy `soak-metrics-write` (metrics:write, expiry after the
 soak). Rules: `observability/soak-rules.yaml`, the same file for promtool in
 CI and for `mimirtool rules sync`. Notifications: the stack's notification
-policy as code (`observability/terraform`): `severity=page` to
-`platform-oncall-email`, everything else to `platform-email`.
+policy as code (`observability/terraform`): a soak page goes to the phone
+through Grafana IRM (`platform-oncall-irm`) and then to
+`platform-oncall-email`; every other alert goes to `platform-email`. The
+public status page is a Grafana shared dashboard, also as code
+(`observability/soak-status-dashboard.json`).
 
 **Processes on the host.** The traffic driver runs in the cluster (a
 Deployment, restarted by Kubernetes). The chaos runner and the daily evidence
@@ -206,26 +209,58 @@ Symptom and cause alerts, each with a runbook section in
 | `SoakPromotionNotServing` | the ModelPromotion reads Ready=False for 15 min | ticket |
 | `SoakNodeNotReady` | a node is not Ready for 5 min | page |
 
-Pages go to email: the free tier has no phone paging, said here. Grafana
-Cloud IRM would page a phone, but it is a separate product and is not part
-of this set-up.
+Pages go to the phone of the person on call through Grafana IRM (free
+tier, up to 3 users), with the email as a second channel. IRM records when
+each page was sent and acknowledged.
 
 ## On-call and the incident loop (fixed here)
 
+- **Pager:** Grafana IRM. A soak page creates an alert group that sends a
+  push notification to the phone of the person on call, and repeats until
+  it is acknowledged in the app. Acknowledging is the start of the response,
+  not the fix.
 - **On-call hours:** 08:00-23:00 CET, every day, by Michele (one person). A
   page outside those hours is answered at 08:00: that is how a one-person
-  team works, and it is reported, not hidden.
+  team works, and it is reported, not hidden. Those hours cover the working
+  day of EMEA time zones from UTC (United Kingdom, Portugal) to UTC+2; in
+  UTC+4 (the Gulf) only from 11:00 local time.
 - **Every page** opens an incident: `docs/soak/incidents/INC-NNN.md` from the
-  template, with the times of the page, acknowledgement (the incident file
-  opened, by the commit or by the note in the thread), mitigation and
-  resolution, the budget burned, and a blameless postmortem (what happened,
+  template, with the times of the page and of the acknowledgement (both
+  from the IRM alert group), mitigation and resolution, the budget burned, and a blameless postmortem (what happened,
   how it was found, what helped, what did not, actions with an owner).
   Tickets are logged in the same file only if acted on.
 - **MTTA** and **MTTR** are computed from those times, inside and outside
-  on-call hours separately.
+  on-call hours separately. MTTA comes from IRM, not from a script: it
+  measures a person answering a phone.
+- Incidents and postmortems are written in English, for a reader who was
+  not there: the team in this simulation is remote and async.
 - Chaos injections are not announced to the person on call (next section);
   the incident is opened as for any page, and the postmortem says afterwards
   whether it was an injection.
+
+## Operating it as a service (fixed here)
+
+What a platform team owes the teams that use it, kept for the 14 days:
+
+- **Public status page:** the Grafana shared dashboard "Soak: public
+  status" (SLO attainment, budget left, burn rate, traffic, TTFT), open to
+  anyone with the link, no login. Its URL is written in the job summary of
+  the Grafana apply and in amendment 2.
+- **Weekly SLO report**, every Monday, in `docs/soak/reports/` from
+  `TEMPLATE.md`: SLO attainment and budget spent, incidents with their
+  postmortems, changes, cost per million good tokens, and what changes next
+  week. Written for someone who reads it alone, without a meeting.
+- **Change management:** every change to the soak environment made by a
+  person (a fix, a configuration, a version, a mitigation that stays) is a
+  pull request with a change note from `docs/soak/changes/TEMPLATE.md`
+  (what, why, risk, how to roll back, when), merged before it is applied.
+  A mitigation during an incident may be applied first and is recorded as an
+  emergency change within 24 hours. The chaos runner's actions are not
+  changes by a person: its log is the record, published with the calendar.
+- **Data residency:** the VM is in Germany (Hetzner fsn1). The region of the
+  Grafana Cloud stack, which holds the metrics, is read from its URL in
+  phase 0 and written in amendment 2. No user data exists: the prompts are
+  synthetic, only their lengths come from the trace.
 
 ## Chaos calendar (fixed here, sealed)
 
@@ -265,7 +300,7 @@ comes without one.
 | H3 | Planned changes are free: C2, C3, C4, C5 and C10 each have 0 failed requests and spend at most 0.5 % of the latency budget in their window (start to end, plus 10 min) |
 | H4 | No drift: in matched hours with no injection within 2 h, valid in both weeks, week 2's TTFT p95 is within 10 % of week 1's, the vLLM containers' working set grows less than 5 % per week, and no container restarts without an injection |
 | H5 | FinOps: EUR per million good generated tokens of week 2 is within 10 % of week 1 (VM list price x hours / good tokens) |
-| H6 | On-call: every page in on-call hours is acknowledged within 30 min and has its postmortem merged within 72 h |
+| H6 | On-call: every page in on-call hours is acknowledged in IRM within 30 min and has its postmortem merged within 72 h; every weekly report is merged by the Tuesday after its week |
 | H7 | Isolation: in C11's window the latency budget spent is at most 1.5 x the same hours of the other week |
 
 A refuted hypothesis is published as refuted. H6 measures the person, not
@@ -294,8 +329,8 @@ calendar sealed (amendment 3, hash only) -> start.
 ## Cost (fixed here)
 
 - **Spend:** the VM, at its hourly list price, from creation to deletion;
-  the bill is read and written in the BUDGET row. Grafana Cloud and GHCR on
-  the free tier: 0.
+  the bill is read and written in the BUDGET row. Grafana Cloud (metrics,
+  IRM, shared dashboard) and GHCR on the free tier: 0.
 - **EUR per million good tokens** (H5): VM hourly price x hours /
   generated tokens of good requests, per day and per week. It includes the
   whole VM (control plane, router, telemetry), not only the replicas: it is
@@ -312,8 +347,10 @@ calendar sealed (amendment 3, hash only) -> start.
 - Autoscaling: 2 replicas, fixed (measured in steps 6b and 6c).
 - A managed control plane: EKS and GKE are covered by the live sessions;
   this is the long run they cannot afford.
-- A phone pager: email only.
+- A team: one person on call, no rotation, no handover, no follow-the-sun.
 
 ## Amendments
 
-(none yet)
+(none yet; the soak has not started. Before the start, on 9 December, the
+pager, the status page, the weekly reports, change management and the data
+residency note were added: eks pull request #138.)
