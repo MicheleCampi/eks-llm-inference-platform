@@ -57,6 +57,8 @@ jobs:
           GRAFANA_AUTH: ${{ secrets.GRAFANA_TOKEN }}
           TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
           TF_VAR_oncall_email: ${{ secrets.ONCALL_EMAIL }}
+          TF_VAR_oncall_irm_url: ${{ secrets.ONCALL_IRM_URL }}
+          TF_VAR_prom_datasource_uid: ${{ vars.GRAFANA_PROM_DATASOURCE_UID }}
         run: |
           acct=$(aws sts get-caller-identity --query Account --output text)
           echo "::add-mask::$acct"
@@ -119,6 +121,8 @@ jobs:
           GRAFANA_AUTH: ${{ secrets.GRAFANA_TOKEN }}
           TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
           TF_VAR_oncall_email: ${{ secrets.ONCALL_EMAIL }}
+          TF_VAR_oncall_irm_url: ${{ secrets.ONCALL_IRM_URL }}
+          TF_VAR_prom_datasource_uid: ${{ vars.GRAFANA_PROM_DATASOURCE_UID }}
           PROM_DS_UID: ${{ vars.GRAFANA_PROM_DATASOURCE_UID }}
           APPROVED: ${{ needs.plan.outputs.changes }}
         run: |
@@ -137,6 +141,7 @@ jobs:
             exit 1
           fi
           terraform apply -input=false -no-color -lock-timeout=60s tfplan
+          echo "Soak public status page: ${GRAFANA_URL%/}$(terraform output -raw soak_status_path)" >> "$GITHUB_STEP_SUMMARY"
           cd ../..
           read -ra R <<< "$RULES"
           MIMIR_ADDRESS="${GRAFANA_URL%/}/api/convert/" MIMIR_AUTH_TOKEN="$GRAFANA_AUTH" MIMIR_TENANT_ID=1 \

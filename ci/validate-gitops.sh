@@ -259,7 +259,7 @@ check soak-alloy-render sh -c "helm template alloy '$W/alloy-$ALLOY_CHART_VERSIO
 check soak-alloy-render-schema "${KC[@]}" "$W/soak-alloy-render.yaml"
 yq '.alloy.configMap.content' experiments/soak/manifests/alloy-values.yaml > "$W/soak.alloy"
 check soak-alloy-config "${ALLOY[@]}" /c/soak.alloy
-check soak-metrics-shipped python3 ci/metrics-shipped.py "$W/soak.alloy" observability/soak-rules.yaml
+check soak-metrics-shipped python3 ci/metrics-shipped.py "$W/soak.alloy" observability/soak-rules.yaml observability/soak-status-dashboard.json
 check soak-ksm-render sh -c "helm template ksm '$W/kube-state-metrics-$KSM_CHART_VERSION.tgz' -n monitoring -f experiments/soak/manifests/ksm-values.yaml > '$W/soak-ksm-render.yaml'"
 check soak-ksm-render-schema "${KC[@]}" "$W/soak-ksm-render.yaml"
 check soak-manifests-schema "${KC[@]}" experiments/soak/manifests/serving.yaml experiments/soak/manifests/mlflow.yaml

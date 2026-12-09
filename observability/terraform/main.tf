@@ -72,6 +72,26 @@ resource "grafana_notification_policy" "this" {
   contact_point = grafana_contact_point.email.name
   group_by      = ["alertname", "nodepool"]
 
+  # Soak pages also go to the phone through Grafana IRM, then on to the email
+  # route below (continue). Only while the IRM integration URL is set.
+  dynamic "policy" {
+    for_each = local.irm ? [1] : []
+    content {
+      matcher {
+        label = "alertname"
+        match = "=~"
+        value = "Soak.*"
+      }
+      matcher {
+        label = "severity"
+        match = "="
+        value = "page"
+      }
+      contact_point = grafana_contact_point.irm[0].name
+      continue      = true
+    }
+  }
+
   policy {
     matcher {
       label = "severity"
@@ -80,4 +100,53 @@ resource "grafana_notification_policy" "this" {
     }
     contact_point = grafana_contact_point.oncall.name
   }
+}
+
+# The soak's pager (experiments/soak/README.md, "On-call"): a Grafana IRM
+# integration of type Grafana Alerting, created by hand in IRM, whose URL is
+# the secret ONCALL_IRM_URL. IRM sends a push to the phone, records the
+# acknowledgement time (MTTA) and escalates. Empty: no contact point, no route.
+variable "oncall_irm_url" {
+  description = "URL of the Grafana IRM integration that pages the phone; empty for none."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+locals {
+  irm = nonsensitive(var.oncall_irm_url != "")
+}
+
+resource "grafana_contact_point" "irm" {
+  count = local.irm ? 1 : 0
+  name  = "platform-oncall-irm"
+  oncall {
+    url = var.oncall_irm_url
+  }
+}
+
+# The soak's public status page: a dashboard with no template variables (a
+# shared public dashboard cannot have them), so the Prometheus data source is
+# written in at apply time.
+variable "prom_datasource_uid" {
+  description = "UID of the stack's Prometheus data source (vars.GRAFANA_PROM_DATASOURCE_UID)."
+  type        = string
+}
+
+resource "grafana_dashboard" "soak_status" {
+  folder      = grafana_folder.platform.uid
+  config_json = replace(file("${path.module}/../soak-status-dashboard.json"), "$${prom_datasource_uid}", var.prom_datasource_uid)
+}
+
+resource "grafana_dashboard_public" "soak_status" {
+  dashboard_uid          = grafana_dashboard.soak_status.uid
+  is_enabled             = true
+  share                  = "public"
+  time_selection_enabled = true
+}
+
+# The page is GRAFANA_URL followed by this path; it is public by design.
+output "soak_status_path" {
+  description = "Path of the soak's public status page under the stack URL."
+  value       = "/public-dashboards/${grafana_dashboard_public.soak_status.access_token}"
 }

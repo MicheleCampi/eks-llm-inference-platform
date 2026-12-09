@@ -8,10 +8,13 @@ soak host, from the checkout of this repository, one at a time:
 cd ~/eks/experiments/soak
 ```
 
-**First, for every page:** copy `docs/soak/incidents/TEMPLATE.md` to the next
-`INC-NNN.md`, fill the first table and commit it (that commit is the
-acknowledgement). Then `bash run.sh status` for the one-line state. Do not try
-to guess whether a page is a chaos injection: treat it as real.
+**First, for every page:** acknowledge it in the Grafana IRM app (that is
+the acknowledgement time, MTTA), then copy `docs/soak/incidents/TEMPLATE.md`
+to the next `INC-NNN.md`, fill the first table with the times from the IRM
+alert group, and commit it. Then `bash run.sh status` for the one-line state.
+Do not try to guess whether a page is a chaos injection: treat it as real.
+A fix that stays after the incident is an emergency change: its
+`docs/soak/changes/CHG-NNN.md` within 24 hours.
 
 ## SoakSLOBurn
 
