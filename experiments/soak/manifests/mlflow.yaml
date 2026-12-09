@@ -1,7 +1,8 @@
 # Copied from model-promotion-bridge hack/e2e/manifests/mlflow.yaml at v0.3.0,
 # with nodeSelector pool=system and a restricted security context (non-root,
-# no privilege escalation, no capabilities, RuntimeDefault seccomp; fsGroup so
-# the non-root user writes the volume). A real MLflow tracking server, the
+# read-only root with /tmp in an emptyDir, no privilege escalation, no
+# capabilities, RuntimeDefault seccomp; fsGroup so the non-root user writes
+# the volume). A real MLflow tracking server, the
 # registry the bridge reads.
 # SQLite on a PersistentVolumeClaim (kind's local-path provisioner), so the
 # registry survives the outage scenario (scaled to 0 and back). The host check
@@ -61,17 +62,21 @@ spec:
             periodSeconds: 3
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
           env:
             - {name: HOME, value: /data}
           volumeMounts:
             - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
           resources:
             requests: {cpu: 100m, memory: 1Gi}
             limits: {memory: 2Gi}
       volumes:
         - name: data
           persistentVolumeClaim: {claimName: mlflow}
+        - name: tmp
+          emptyDir: {sizeLimit: 512Mi}
 ---
 apiVersion: v1
 kind: Service
