@@ -180,7 +180,7 @@ EOF
 models)
   # The signed sets, pulled by tag and copied out of the image (a model as an
   # OCI image): the pods verify the signature, not the registry.
-  for rev in "$REV_A" "${REV_B:?REV_B: the parent of REV_A on the Hub, printed by the models-stage run}"; do
+  for rev in "$REV_A" "$REV_B"; do
     d=$SOAK_DIR/models/$rev
     if [ ! -s "$d/model/model.sig" ]; then
       docker pull -q "$MODEL_OCI:$rev" >/dev/null
