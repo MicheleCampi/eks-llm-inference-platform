@@ -258,10 +258,15 @@ What a platform team owes the teams that use it, kept for the 14 days:
   A mitigation during an incident may be applied first and is recorded as an
   emergency change within 24 hours. The chaos runner's actions are not
   changes by a person: its log is the record, published with the calendar.
-- **Data residency:** the VM is in Germany (Hetzner fsn1). The region of the
-  Grafana Cloud stack, which holds the metrics, is read from its URL in
-  phase 0 and written in amendment 2. No user data exists: the prompts are
-  synthetic, only their lengths come from the trace.
+- **Data residency:** the VM, and with it the request logs, is in Germany
+  (Hetzner fsn1). The Grafana Cloud stack (metrics, alerting, IRM) is in the
+  United States (its IRM API is `oncall-prod-us-east-0`): the telemetry
+  leaves the EU. It holds no personal data: the prompts are synthetic, only
+  their lengths come from the trace, and the metrics carry no user labels.
+  An EU-resident set-up would use a stack in an EU region; moving the stack,
+  shared with vllm-coldstart-operator, is not part of this soak. The
+  Prometheus URL is read in phase 0 and written in amendment 2 to confirm
+  the region.
 
 ## Chaos calendar (fixed here, sealed)
 
@@ -349,6 +354,7 @@ calendar sealed (amendment 3, hash only) -> start.
 - A managed control plane: EKS and GKE are covered by the live sessions;
   this is the long run they cannot afford.
 - A team: one person on call, no rotation, no handover, no follow-the-sun.
+- EU data residency: the telemetry is stored in the United States.
 
 ## Amendments
 
