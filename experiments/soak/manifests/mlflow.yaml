@@ -1,6 +1,8 @@
 # Copied from model-promotion-bridge hack/e2e/manifests/mlflow.yaml at v0.3.0,
-# with nodeSelector pool=system. A real MLflow tracking server, the registry
-# the bridge reads.
+# with nodeSelector pool=system and a restricted security context (non-root,
+# no privilege escalation, no capabilities, RuntimeDefault seccomp; fsGroup so
+# the non-root user writes the volume). A real MLflow tracking server, the
+# registry the bridge reads.
 # SQLite on a PersistentVolumeClaim (kind's local-path provisioner), so the
 # registry survives the outage scenario (scaled to 0 and back). The host check
 # of MLflow 3 (--allowed-hosts) lists the names it is reached by, not "*".
@@ -34,6 +36,12 @@ spec:
       labels: {app: mlflow}
     spec:
       nodeSelector: {pool: system}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: mlflow
           image: ghcr.io/mlflow/mlflow:v3.15.1@sha256:ea84a0b879f08b35a6f22f22b294024413e780b8fc978eecf5f760ac16cc9ce5
@@ -51,6 +59,11 @@ spec:
           readinessProbe:
             httpGet: {path: /health, port: 5000, httpHeaders: [{name: Host, value: "localhost:5000"}]}
             periodSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          env:
+            - {name: HOME, value: /data}
           volumeMounts:
             - {name: data, mountPath: /data}
           resources:
