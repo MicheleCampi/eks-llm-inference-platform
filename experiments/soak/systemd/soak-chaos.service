@@ -1,0 +1,10 @@
+[Unit]
+Description=Soak chaos runner (experiments/soak/chaos.py run)
+After=docker.service
+
+[Service]
+Type=oneshot
+Environment=SOAK_DIR=__SOAK_DIR__
+Environment=KUBECONFIG=/root/.kube/config
+ExecStart=/usr/bin/python3 -I __HERE__/chaos.py run __SOAK_DIR__/state/calendar.json __SOAK_DIR__/state
+TimeoutStartSec=1900

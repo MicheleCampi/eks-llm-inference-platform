@@ -1,0 +1,210 @@
+# Grafana Alloy for the soak (README "Telemetry"), chart as ci/versions.env.
+# Same shape as gitops/apps/alloy.yaml (EKS): one Deployment, a keep list per
+# source (Grafana Cloud free tier: 10,000 active series), remote write with
+# the credentials of Secret grafana-cloud-credentials (access policy
+# soak-metrics-write), RBAC from gitops/monitoring/alloy-rbac.yaml
+# (nodes/metrics, never nodes/proxy). Every series gets cluster="soak".
+# ci/metrics-shipped.py checks that every metric of observability/soak-rules.yaml
+# passes a keep filter below.
+controller:
+  type: deployment
+  replicas: 1
+  nodeSelector: {pool: system}
+  volumes:
+    extra: [{name: alloy-storage, emptyDir: {}}]
+alloy:
+  resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+  extraEnv:
+    - {name: GC_PROM_URL, valueFrom: {secretKeyRef: {name: grafana-cloud-credentials, key: url}}}
+    - {name: GC_PROM_USER, valueFrom: {secretKeyRef: {name: grafana-cloud-credentials, key: user}}}
+    - {name: GC_PROM_TOKEN, valueFrom: {secretKeyRef: {name: grafana-cloud-credentials, key: token}}}
+  configMap:
+    content: |
+      // The traffic driver: the SLIs (experiments/soak/driver.py).
+      discovery.kubernetes "soak_pods" {
+        role = "pod"
+        namespaces {
+          names = ["soak"]
+        }
+      }
+
+      discovery.relabel "driver" {
+        targets = discovery.kubernetes.soak_pods.targets
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app", "__meta_kubernetes_pod_container_port_number"]
+          regex         = "soak-driver;9100"
+          action        = "keep"
+        }
+        rule {
+          target_label = "job"
+          replacement  = "soak-driver"
+        }
+      }
+
+      prometheus.scrape "driver" {
+        targets         = discovery.relabel.driver.output
+        scrape_interval = "15s"
+        forward_to      = [prometheus.relabel.driver.receiver]
+      }
+
+      prometheus.relabel "driver" {
+        forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+        rule {
+          source_labels = ["__name__"]
+          regex         = "up|soak_.*"
+          action        = "keep"
+        }
+      }
+
+      // vLLM, on the pods the operator creates (app=qwen, port 8000). The
+      // operator's NetworkPolicy admits namespace monitoring
+      // (chart value networkPolicy.metricsNamespace).
+      discovery.relabel "vllm" {
+        targets = discovery.kubernetes.soak_pods.targets
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app", "__meta_kubernetes_pod_container_port_number"]
+          regex         = "qwen;8000"
+          action        = "keep"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_node_name"]
+          target_label  = "node"
+        }
+        rule {
+          target_label = "job"
+          replacement  = "vllm"
+        }
+      }
+
+      prometheus.scrape "vllm" {
+        targets    = discovery.relabel.vllm.output
+        forward_to = [prometheus.relabel.vllm.receiver]
+      }
+
+      prometheus.relabel "vllm" {
+        forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+        rule {
+          source_labels = ["__name__"]
+          regex         = "up|vllm:(num_requests_running|num_requests_waiting|kv_cache_usage_perc|prompt_tokens_total|generation_tokens_total|num_preemptions_total|request_success_total)"
+          action        = "keep"
+        }
+      }
+
+      // Usage from the kubelet (cAdvisor), TLS verified against the cluster
+      // CA: run.sh turns on serverTLSBootstrap and approves the kubelets'
+      // serving certificates.
+      discovery.kubernetes "nodes" {
+        role = "node"
+      }
+
+      discovery.relabel "cadvisor" {
+        targets = discovery.kubernetes.nodes.targets
+        rule {
+          target_label = "__metrics_path__"
+          replacement  = "/metrics/cadvisor"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_node_name"]
+          target_label  = "node"
+        }
+        rule {
+          target_label = "job"
+          replacement  = "cadvisor"
+        }
+      }
+
+      prometheus.scrape "cadvisor" {
+        targets           = discovery.relabel.cadvisor.output
+        scheme            = "https"
+        bearer_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+        tls_config {
+          ca_file = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+        }
+        forward_to = [prometheus.relabel.cluster.receiver]
+      }
+
+      discovery.kubernetes "ksm" {
+        role = "endpoints"
+        namespaces {
+          names = ["monitoring"]
+        }
+        selectors {
+          role  = "service"
+          label = "app.kubernetes.io/name=kube-state-metrics"
+        }
+      }
+
+      discovery.relabel "ksm" {
+        targets = discovery.kubernetes.ksm.targets
+        rule {
+          source_labels = ["__meta_kubernetes_endpoint_port_name"]
+          regex         = "http"
+          action        = "keep"
+        }
+        rule {
+          target_label = "job"
+          replacement  = "kube-state-metrics"
+        }
+      }
+
+      prometheus.scrape "ksm" {
+        targets    = discovery.relabel.ksm.output
+        forward_to = [prometheus.relabel.cluster.receiver]
+      }
+
+      prometheus.relabel "cluster" {
+        forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+        rule {
+          source_labels = ["__name__"]
+          regex         = "up|container_cpu_usage_seconds_total|container_memory_working_set_bytes|kube_pod_status_ready|kube_pod_info|kube_pod_container_status_restarts_total|kube_pod_container_resource_limits|kube_node_status_condition|kube_deployment_status_replicas_available|kube_customresource_condition|kube_customresource_phase"
+          action        = "keep"
+        }
+        rule {
+          source_labels = ["__name__", "container"]
+          regex         = "container_.*;(|POD)"
+          action        = "drop"
+        }
+        rule {
+          source_labels = ["__name__", "condition"]
+          regex         = "kube_node_status_condition;(MemoryPressure|DiskPressure|PIDPressure|NetworkUnavailable)"
+          action        = "drop"
+        }
+      }
+
+      prometheus.remote_write "grafana_cloud" {
+        external_labels = {cluster = "soak"}
+        endpoint {
+          url = sys.env("GC_PROM_URL")
+          basic_auth {
+            username = sys.env("GC_PROM_USER")
+            password = sys.env("GC_PROM_TOKEN")
+          }
+        }
+      }
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+  mounts:
+    extra: [{name: alloy-storage, mountPath: /tmp/alloy}]
+global:
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 473
+    runAsGroup: 473
+    fsGroup: 473
+    seccompProfile:
+      type: RuntimeDefault
+configReloader:
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+rbac:
+  create: false

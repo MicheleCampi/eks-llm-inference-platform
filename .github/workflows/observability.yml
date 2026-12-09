@@ -1,8 +1,9 @@
 # observability: Grafana Cloud as code. Plan with the Viewer token (environment
 # grafana-plan), then, after approval in environment grafana, re-plan with the
 # apply token and apply only if the approved hash still matches. The hash covers
-# the Terraform resource_changes and the alert rules file, which mimirtool
-# syncs (Grafana /api/convert/, namespace karpenter-rules only).
+# the Terraform resource_changes and the alert rules files, which mimirtool
+# syncs (Grafana /api/convert/, namespaces karpenter-rules and soak-rules
+# only, one per file, named after it).
 name: observability
 on:
   workflow_dispatch:
@@ -12,7 +13,9 @@ concurrency:
   group: grafana
   cancel-in-progress: false
 env:
-  RULES: observability/karpenter-rules.yaml
+  # Space-separated; each file is its own namespace (its name without .yaml).
+  RULES: observability/karpenter-rules.yaml observability/soak-rules.yaml
+  RULE_NAMESPACES: karpenter-rules,soak-rules
 jobs:
   plan:
     name: plan (Viewer token)
@@ -59,12 +62,13 @@ jobs:
           echo "::add-mask::$acct"
           [ "$acct" = "$AWS_ACCOUNT_ID" ] || { echo "::error::secret AWS_ACCOUNT_ID is not the account of AWS_ROLE_ARN: masking would miss it"; exit 1; }
           export PATH="$PWD/.ci-bin:$PATH"
-          mimirtool rules lint --dry-run "$RULES"
+          read -ra R <<< "$RULES"
+          mimirtool rules lint --dry-run "${R[@]}"
           cd observability/terraform
           terraform init -input=false -no-color
           terraform plan -input=false -no-color -lock-timeout=60s -out=tfplan
           tf=$(terraform show -json tfplan | jq -S '[.resource_changes[] | select(.change.actions != ["no-op"]) | {address, actions: .change.actions, after: .change.after}] | sort_by(.address)' | sha256sum | cut -d' ' -f1)
-          rules=$(sha256sum "../../$RULES" | cut -d' ' -f1)
+          rules=$(cd ../.. && read -ra R <<< "$RULES" && cat "${R[@]}" | sha256sum | cut -d' ' -f1)
           sha=$(printf '%s %s' "$tf" "$rules" | sha256sum | cut -d' ' -f1)
           echo "changes=$sha" >> "$GITHUB_OUTPUT"
           {
@@ -73,9 +77,9 @@ jobs:
             echo '```'
             terraform show -no-color tfplan | grep -E '^Plan:|^No changes|^  # .* will be|must be replaced' || true
             echo '```'
-            echo "Rules synced to namespace karpenter-rules:"
+            echo "Rules synced to namespaces $RULE_NAMESPACES:"
             echo '```'
-            grep -E '^\s+- alert:' "../../$RULES"
+            (cd ../.. && read -ra R <<< "$RULES" && grep -E '^\s+- alert:' "${R[@]}")
             echo '```'
           } | sed -E 's/\b[0-9]{12}\b/<account>/g' >> "$GITHUB_STEP_SUMMARY"
   apply:
@@ -126,7 +130,7 @@ jobs:
           terraform init -input=false -no-color
           terraform plan -input=false -no-color -lock-timeout=60s -out=tfplan
           tf=$(terraform show -json tfplan | jq -S '[.resource_changes[] | select(.change.actions != ["no-op"]) | {address, actions: .change.actions, after: .change.after}] | sort_by(.address)' | sha256sum | cut -d' ' -f1)
-          rules=$(sha256sum "../../$RULES" | cut -d' ' -f1)
+          rules=$(cd ../.. && read -ra R <<< "$RULES" && cat "${R[@]}" | sha256sum | cut -d' ' -f1)
           got=$(printf '%s %s' "$tf" "$rules" | sha256sum | cut -d' ' -f1)
           if [ "$got" != "$APPROVED" ]; then
             echo "::error::plan changed since approval ($got, approved $APPROVED): nothing applied"
@@ -134,6 +138,7 @@ jobs:
           fi
           terraform apply -input=false -no-color -lock-timeout=60s tfplan
           cd ../..
+          read -ra R <<< "$RULES"
           MIMIR_ADDRESS="${GRAFANA_URL%/}/api/convert/" MIMIR_AUTH_TOKEN="$GRAFANA_AUTH" MIMIR_TENANT_ID=1 \
-            mimirtool rules sync "$RULES" --namespaces karpenter-rules --concurrency 1 \
+            mimirtool rules sync "${R[@]}" --namespaces "$RULE_NAMESPACES" --concurrency 1 \
             --extra-headers "X-Grafana-Alerting-Datasource-UID=$PROM_DS_UID"

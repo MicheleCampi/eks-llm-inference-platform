@@ -1,0 +1,141 @@
+# Soak alerts (experiments/soak/README.md, "SLIs and SLOs" and "Alerts").
+# Prometheus format: the same file for promtool (CI) and for mimirtool rules
+# sync into the shared Grafana Cloud stack (namespace soak-rules, from the
+# file name), as observability/karpenter-rules.yaml.
+#
+# SLIs from the traffic driver (experiments/soak/driver.py), the client:
+#   availability: outcome="error" is bad; objective 99.5 %, budget 0.005
+#   latency:      outcome!="good" is bad; objective 95 %,   budget 0.05
+# Multi-window, multi-burn-rate alerts as in the Google SRE workbook
+# ("Alerting on SLOs", table 5-8): both windows above the threshold.
+#
+# karpenter-rules.yaml has no absent(): after a destroy it would page
+# forever. The soak's watchdog needs one, so every rule that can fire on
+# missing data is bounded by soak_window_open, which is 0 after
+# 2026-12-25T12:00:00Z (end of the soak plus a day, epoch 1798200000): the
+# rules stop by themselves even if nobody deletes them.
+groups:
+  - name: soak-sli
+    interval: 1m
+    rules:
+      - record: soak_window_open
+        expr: vector(time() < bool 1798200000)
+      # Availability: error ratio per window.
+      - record: soak:availability_error:ratio_rate5m
+        expr: sum(rate(soak_requests_total{outcome="error"}[5m])) / sum(rate(soak_requests_total[5m]))
+      - record: soak:availability_error:ratio_rate30m
+        expr: sum(rate(soak_requests_total{outcome="error"}[30m])) / sum(rate(soak_requests_total[30m]))
+      - record: soak:availability_error:ratio_rate1h
+        expr: sum(rate(soak_requests_total{outcome="error"}[1h])) / sum(rate(soak_requests_total[1h]))
+      - record: soak:availability_error:ratio_rate6h
+        expr: sum(rate(soak_requests_total{outcome="error"}[6h])) / sum(rate(soak_requests_total[6h]))
+      - record: soak:availability_error:ratio_rate3d
+        expr: sum(rate(soak_requests_total{outcome="error"}[3d])) / sum(rate(soak_requests_total[3d]))
+      # Latency: not-good ratio per window (errors are not good either).
+      - record: soak:latency_bad:ratio_rate5m
+        expr: sum(rate(soak_requests_total{outcome!="good"}[5m])) / sum(rate(soak_requests_total[5m]))
+      - record: soak:latency_bad:ratio_rate30m
+        expr: sum(rate(soak_requests_total{outcome!="good"}[30m])) / sum(rate(soak_requests_total[30m]))
+      - record: soak:latency_bad:ratio_rate1h
+        expr: sum(rate(soak_requests_total{outcome!="good"}[1h])) / sum(rate(soak_requests_total[1h]))
+      - record: soak:latency_bad:ratio_rate6h
+        expr: sum(rate(soak_requests_total{outcome!="good"}[6h])) / sum(rate(soak_requests_total[6h]))
+      - record: soak:latency_bad:ratio_rate3d
+        expr: sum(rate(soak_requests_total{outcome!="good"}[3d])) / sum(rate(soak_requests_total[3d]))
+
+  - name: soak-slo
+    rules:
+      # Fast burn: 14.4 x budget over 1 h and 5 min (4.3 % of 14 days' budget in 1 h).
+      - alert: SoakSLOFastBurn
+        expr: soak:availability_error:ratio_rate1h > (14.4 * 0.005) and soak:availability_error:ratio_rate5m > (14.4 * 0.005)
+        labels: {severity: page, slo: availability}
+        annotations:
+          summary: Availability error budget burning at 14.4x or more (1 h and 5 min)
+          runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soaksloburn
+      - alert: SoakSLOFastBurn
+        expr: soak:latency_bad:ratio_rate1h > (14.4 * 0.05) and soak:latency_bad:ratio_rate5m > (14.4 * 0.05)
+        labels: {severity: page, slo: latency}
+        annotations:
+          summary: Latency error budget burning at 14.4x or more (1 h and 5 min)
+          runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soaksloburn
+      # Slow burn: 6 x over 6 h and 30 min (10.7 % of the budget in 6 h).
+      - alert: SoakSLOSlowBurn
+        expr: soak:availability_error:ratio_rate6h > (6 * 0.005) and soak:availability_error:ratio_rate30m > (6 * 0.005)
+        labels: {severity: page, slo: availability}
+        annotations:
+          summary: Availability error budget burning at 6x or more (6 h and 30 min)
+          runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soaksloburn
+      - alert: SoakSLOSlowBurn
+        expr: soak:latency_bad:ratio_rate6h > (6 * 0.05) and soak:latency_bad:ratio_rate30m > (6 * 0.05)
+        labels: {severity: page, slo: latency}
+        annotations:
+          summary: Latency error budget burning at 6x or more (6 h and 30 min)
+          runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soaksloburn
+      # Ticket: 1 x over 3 d and 6 h (budget gone by the end of the window if it goes on).
+      - alert: SoakSLOBudgetTicket
+        expr: soak:availability_error:ratio_rate3d > 0.005 and soak:availability_error:ratio_rate6h > 0.005
+        labels: {severity: ticket, slo: availability}
+        annotations:
+          summary: Availability error budget burning at 1x or more (3 d and 6 h)
+          runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soaksloburn
+      - alert: SoakSLOBudgetTicket
+        expr: soak:latency_bad:ratio_rate3d > 0.05 and soak:latency_bad:ratio_rate6h > 0.05
+        labels: {severity: ticket, slo: latency}
+        annotations:
+          summary: Latency error budget burning at 1x or more (3 d and 6 h)
+          runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soaksloburn
+
+  - name: soak-symptoms
+    rules:
+      # The watchdog: no sample of the driver's counter for 10 min. Monitoring
+      # is dead (Alloy, remote write, token) or the cluster is.
+      - alert: SoakTelemetryAbsent
+        expr: absent_over_time(soak_requests_total[10m]) and on() soak_window_open == 1
+        labels: {severity: page}
+        annotations:
+          summary: No telemetry from the soak for 10 minutes
+          runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soaktelemetryabsent
+      # No Ready model pod behind the router.
+      - alert: SoakNoAvailableReplica
+        expr: (sum(kube_pod_status_ready{namespace="soak",pod=~"qwen-.*",condition="true"}) or on() vector(0)) == 0 and on() soak_window_open == 1 and on() count(kube_pod_info{namespace="soak"}) > 0
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: No Ready vLLM replica in namespace soak
+          runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soaknoavailablereplica
+      - alert: SoakNodeNotReady
+        expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: A kind node of the soak is not Ready
+          runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soaknodenotready
+      # The driver is sending late: those hours measure the driver, not the service.
+      - alert: SoakDriverLagging
+        expr: sum(increase(soak_requests_late_total[15m])) / sum(increase(soak_requests_sent_total[15m])) > 0.01
+        labels: {severity: ticket}
+        annotations:
+          summary: More than 1 % of the soak's requests sent over 1 s late in 15 min
+          runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soakdriverlagging
+      - alert: SoakPodRestarted
+        expr: sum by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"soak|vllm-operator-system|model-promotion-bridge-system|mlflow|monitoring|kube-system"}[15m])) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: A container of the soak restarted
+          runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soakpodrestarted
+      # Working set extrapolated 24 h from the last 6 h crosses the limit.
+      - alert: SoakMemoryGrowth
+        expr: max by (pod, container) (predict_linear(container_memory_working_set_bytes{namespace="soak",pod=~"qwen-.*",container!="",container!="POD"}[6h], 86400)) > max by (pod, container) (kube_pod_container_resource_limits{namespace="soak",pod=~"qwen-.*",resource="memory"})
+        for: 30m
+        labels: {severity: ticket}
+        annotations:
+          summary: A vLLM container's memory, 24 h ahead at the last 6 h's slope, crosses its limit
+          runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soakmemorygrowth
+      # The ModelPromotion's Ready condition (kube-state-metrics custom resource state).
+      - alert: SoakPromotionNotServing
+        expr: max by (name) (kube_customresource_condition{customresource_kind="ModelPromotion",type="Ready"}) == 0
+        for: 15m
+        labels: {severity: ticket}
+        annotations:
+          summary: The ModelPromotion has read Ready=False for 15 minutes
+          runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soakpromotionnotserving

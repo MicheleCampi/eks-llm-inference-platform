@@ -1,0 +1,175 @@
+# promtool test rules observability/soak-rules.test.yaml
+# Each SLO alert is tested on a case that must fire and on one that must not:
+# the second is what the multi-window design is for.
+rule_files: [soak-rules.yaml]
+evaluation_interval: 1m
+tests:
+  # Availability fast burn: half the requests fail from minute 10 on. At 30 min
+  # the 1 h ratio is 0.4 and the 5 min ratio 0.5, both above 14.4 x 0.005.
+  - interval: 1m
+    input_series:
+      - series: 'soak_requests_total{workload="chat",outcome="good"}'
+        values: '0+100x40'
+      - series: 'soak_requests_total{workload="chat",outcome="error"}'
+        values: '0x10 0+100x30'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: SoakSLOFastBurn
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: SoakSLOFastBurn
+        exp_alerts:
+          - exp_labels: {severity: page, slo: availability}
+            exp_annotations:
+              summary: Availability error budget burning at 14.4x or more (1 h and 5 min)
+              runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soaksloburn
+      # The same errors burn the latency budget only at 0.4 / 0.05 = 8 x on 1 h:
+      # under 14.4 x, no latency page.
+
+  # A 2-minute outage after six hours of good traffic (chaos C1 if the other
+  # replica did not take over): the 5 min and 30 min windows are above their
+  # thresholds, the 1 h (about 3 %) and 6 h (0.5 %) windows are not: no page.
+  # This is the short blip the long windows exist to ignore. (With less than
+  # 6 h of history the 6 h window holds only what there is, and the same
+  # blip would page slow burn: the first day of the soak has no injection.)
+  - interval: 1m
+    input_series:
+      - series: 'soak_requests_total{workload="chat",outcome="good"}'
+        values: '0+100x400'
+      - series: 'soak_requests_total{workload="chat",outcome="error"}'
+        values: '0x360 100 200 200x38'
+    alert_rule_test:
+      - eval_time: 363m
+        alertname: SoakSLOFastBurn
+        exp_alerts: []
+      - eval_time: 363m
+        alertname: SoakSLOSlowBurn
+        exp_alerts: []
+
+  # Latency slow burn: 40 % of requests slow for hours (chaos C6, a slow
+  # version). Above 6 x 0.05 on 6 h and 30 min; below 14.4 x 0.05 (0.72):
+  # no fast burn.
+  - interval: 5m
+    input_series:
+      - series: 'soak_requests_total{workload="code",outcome="good"}'
+        values: '0+300x40'
+      - series: 'soak_requests_total{workload="code",outcome="slow"}'
+        values: '0+200x40'
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: SoakSLOSlowBurn
+        exp_alerts:
+          - exp_labels: {severity: page, slo: latency}
+            exp_annotations:
+              summary: Latency error budget burning at 6x or more (6 h and 30 min)
+              runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soaksloburn
+      - eval_time: 150m
+        alertname: SoakSLOFastBurn
+        exp_alerts: []
+
+  # 20 % slow: inside 6 x on both windows, but above 1 x: a ticket, no page.
+  - interval: 5m
+    input_series:
+      - series: 'soak_requests_total{workload="code",outcome="good"}'
+        values: '0+400x80'
+      - series: 'soak_requests_total{workload="code",outcome="slow"}'
+        values: '0+100x80'
+    alert_rule_test:
+      - eval_time: 390m
+        alertname: SoakSLOSlowBurn
+        exp_alerts: []
+      - eval_time: 390m
+        alertname: SoakSLOBudgetTicket
+        exp_alerts:
+          - exp_labels: {severity: ticket, slo: latency}
+            exp_annotations:
+              summary: Latency error budget burning at 1x or more (3 d and 6 h)
+              runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soaksloburn
+
+  # The watchdog: the driver's counter stops at minute 20 (chaos C8, Alloy
+  # scaled to 0). Silent at 25 min, page at 32 min.
+  - interval: 1m
+    input_series:
+      - series: 'soak_requests_total{workload="chat",outcome="good"}'
+        values: '0+100x20'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: SoakTelemetryAbsent
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: SoakTelemetryAbsent
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: No telemetry from the soak for 10 minutes
+              runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soaktelemetryabsent
+
+  # Both replicas not Ready for 5 minutes: page after 2 minutes; one Ready: nothing.
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_status_ready{namespace="soak",pod="qwen-7d9f-a",condition="true"}'
+        values: '1x5 0x10'
+      - series: 'kube_pod_status_ready{namespace="soak",pod="qwen-7d9f-b",condition="true"}'
+        values: '1x5 0x10'
+      - series: 'kube_pod_info{namespace="soak",pod="qwen-7d9f-a"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SoakNoAvailableReplica
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: SoakNoAvailableReplica
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: No Ready vLLM replica in namespace soak
+              runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soaknoavailablereplica
+
+  # Driver lag: 3 % of requests late in 15 minutes: a ticket.
+  - interval: 1m
+    input_series:
+      - series: 'soak_requests_sent_total{workload="chat"}'
+        values: '0+100x30'
+      - series: 'soak_requests_late_total{workload="chat"}'
+        values: '0x10 0+3x20'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: SoakDriverLagging
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: More than 1 % of the soak's requests sent over 1 s late in 15 min
+              runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soakdriverlagging
+
+  # The tampered promotion (chaos C5): Ready=False for 15 minutes: a ticket.
+  - interval: 1m
+    input_series:
+      - series: 'kube_customresource_condition{customresource_kind="ModelPromotion",name="qwen",type="Ready",reason="RollingOut"}'
+        values: '1x5 0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SoakPromotionNotServing
+        exp_alerts: []
+      - eval_time: 22m
+        alertname: SoakPromotionNotServing
+        exp_alerts:
+          - exp_labels: {severity: ticket, name: qwen}
+            exp_annotations:
+              summary: The ModelPromotion has read Ready=False for 15 minutes
+              runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soakpromotionnotserving
+
+  # Memory growing about 1 GB per 6 h towards a 6 GiB limit: a ticket.
+  - interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{namespace="soak",pod="qwen-7d9f-a",container="vllm"}'
+        values: '3e9+3e6x600'
+      - series: 'kube_pod_container_resource_limits{namespace="soak",pod="qwen-7d9f-a",container="vllm",resource="memory"}'
+        values: '6442450944x600'
+    alert_rule_test:
+      - eval_time: 9h
+        alertname: SoakMemoryGrowth
+        exp_alerts:
+          - exp_labels: {severity: ticket, pod: qwen-7d9f-a, container: vllm}
+            exp_annotations:
+              summary: A vLLM container's memory, 24 h ahead at the last 6 h's slope, crosses its limit
+              runbook_url: https://github.com/MicheleCampi/eks-llm-inference-platform/blob/main/docs/runbooks/soak.md#soakmemorygrowth

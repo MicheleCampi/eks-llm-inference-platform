@@ -1,0 +1,9 @@
+[Unit]
+Description=Soak daily evidence snapshot (experiments/soak/run.sh snapshot)
+After=docker.service
+
+[Service]
+Type=oneshot
+Environment=SOAK_DIR=__SOAK_DIR__
+Environment=KUBECONFIG=/root/.kube/config
+ExecStart=/bin/bash __HERE__/run.sh snapshot

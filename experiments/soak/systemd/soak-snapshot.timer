@@ -1,0 +1,9 @@
+[Unit]
+Description=Soak evidence snapshot, daily at 23:50 UTC
+
+[Timer]
+OnCalendar=*-*-* 23:50:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

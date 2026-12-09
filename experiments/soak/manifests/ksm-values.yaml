@@ -1,0 +1,49 @@
+# kube-state-metrics for the soak (chart as ci/versions.env). Besides the
+# standard metrics, the Ready condition of the bridge's ModelPromotion and the
+# operator's VllmService as kube_customresource_condition (custom resource
+# state, the documented kube-state-metrics way to export a CRD's status), for
+# alert SoakPromotionNotServing. "True"/"False" become 1/0.
+nodeSelector: {pool: system}
+resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 256Mi}}
+metricLabelsAllowlist: []
+rbac:
+  extraRules:
+    - apiGroups: [promotion.michelecampi.dev]
+      resources: [modelpromotions]
+      verbs: [list, watch]
+    - apiGroups: [inference.michelecampi.dev]
+      resources: [vllmservices]
+      verbs: [list, watch]
+customResourceState:
+  enabled: true
+  config:
+    spec:
+      resources:
+        - groupVersionKind: {group: promotion.michelecampi.dev, version: v1alpha1, kind: ModelPromotion}
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: condition
+              help: ModelPromotion status conditions (1 = True)
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    type: [type]
+                    reason: [reason]
+                  valueFrom: [status]
+        - groupVersionKind: {group: inference.michelecampi.dev, version: v1alpha1, kind: VllmService}
+          labelsFromPath:
+            name: [metadata, name]
+            namespace: [metadata, namespace]
+          metrics:
+            - name: phase
+              help: VllmService phase (1 for the current one)
+              each:
+                type: StateSet
+                stateSet:
+                  path: [status, phase]
+                  labelName: phase
+                  list: [Pending, Updating, Ready, Degraded, Failed]

@@ -1,0 +1,23 @@
+# llm-d-router-standalone (ROUTER_VERSION in versions.env): EPP with an Envoy
+# sidecar in front of the pods the operator labels app=qwen, default plugins,
+# as experiments/prefix-routing/values/router.yaml. Envoy's upstream idle
+# timeout (4 s, D-0201) is set by run.sh with --set. No InferencePool and no
+# Gateway: the chart's standalone mode routes by label selector.
+router:
+  modelServers:
+    matchLabels:
+      app: qwen
+  inferencePool:
+    create: false
+  epp:
+    image:
+      registry: ghcr.io/llm-d
+      repository: llm-d-router-endpoint-picker
+      pullPolicy: IfNotPresent
+    resources:
+      requests: {cpu: 200m, memory: 128Mi}
+      limits: {memory: 1Gi}
+  proxy:
+    resources:
+      requests: {cpu: 200m, memory: 64Mi}
+      limits: {memory: 512Mi}

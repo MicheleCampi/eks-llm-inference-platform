@@ -1,0 +1,37 @@
+# The serving namespace of the soak (README "Set-up"). The VllmService itself
+# is written by the bridge from the ModelPromotion (run.sh models).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: soak
+  labels: {kubernetes.io/metadata.name: soak}
+---
+# minAvailable 1: a drain (chaos C2) may take one replica, never both.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: qwen
+  namespace: soak
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: qwen}
+---
+# The operator's NetworkPolicy admits pods labelled
+# inference.michelecampi.dev/client=qwen and the metrics namespace. Policies
+# add up: this one also admits the router (Envoy) and the calibration pods of
+# this namespace, on the serving port only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: qwen-from-soak
+  namespace: soak
+spec:
+  podSelector:
+    matchLabels: {app: qwen}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - {port: 8000, protocol: TCP}
