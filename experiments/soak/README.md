@@ -89,7 +89,8 @@ own access policy `soak-metrics-write` (metrics:write, expiry after the
 soak). Rules: `observability/soak-rules.yaml`, the same file for promtool in
 CI and for `mimirtool rules sync`. Notifications: the stack's notification
 policy as code (`observability/terraform`): a soak page goes to the phone
-through Grafana IRM (`platform-oncall-irm`) and then to
+through Grafana IRM (`platform-oncall-irm`; escalation chain, integration and
+contact point all in `observability/terraform`) and then to
 `platform-oncall-email`; every other alert goes to `platform-email`. The
 public status page is a Grafana shared dashboard, also as code
 (`observability/soak-status-dashboard.json`).
