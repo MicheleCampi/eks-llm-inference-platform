@@ -1,0 +1,53 @@
+# The traffic driver (driver.py), the client that measures the SLIs. One
+# replica on the system worker; schedule, per-request log and the surge
+# control file on the host directory mounted into every kind node at /soak.
+# The code comes from ConfigMap soak-driver, the SLO thresholds from
+# ConfigMap soak-slo (written by run.sh after phase 0's calibration).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: soak-driver
+  namespace: soak
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: soak-driver}
+  template:
+    metadata:
+      labels: {app: soak-driver}
+    spec:
+      nodeSelector: {pool: system}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: driver
+          image: __LOADGEN_IMAGE__
+          command: ["python3", "-I", "-u", "/code/driver.py"]
+          envFrom:
+            - configMapRef: {name: soak-slo}
+          env:
+            - {name: ROUTER_URL, value: "http://router-epp.soak:8081"}
+            - {name: SCHEDULE, value: /soak/schedule.csv.gz}
+            - {name: DATA_DIR, value: /soak/data}
+            - {name: CONTROL_DIR, value: /soak/control}
+          ports:
+            - {name: metrics, containerPort: 9100}
+          resources:
+            requests: {cpu: "1", memory: 512Mi}
+            limits: {memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: code, mountPath: /code}
+            - {name: soak, mountPath: /soak}
+      volumes:
+        - name: code
+          configMap: {name: soak-driver}
+        - name: soak
+          hostPath: {path: /soak, type: Directory}

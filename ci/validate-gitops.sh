@@ -163,12 +163,7 @@ opimg=$(yq 'select(.kind == "Deployment") | .spec.template.spec.containers[0].im
 if [[ $opimg =~ ^ghcr\.io/michelecampi/vllm-coldstart-operator:${VCSO_CHART_VERSION//./\\.}@sha256:[0-9a-f]{64}$ ]]; then pass "operator-image-by-digest ($opimg)"; else echo "FAIL operator-image-by-digest: $opimg"; fail=1; fi
 check platform-complies "${KY[@]}" --resource "$W/eso-deployed.yaml" --resource "$W/alloy-render.yaml" --resource "$W/op-deployed.yaml" --resource "$W/ksm-render.yaml"
 grep -h '^pass' "$W/platform-complies.log" | sed 's/^/  /'
-check exempt-namespace-ignored "${KY[@]}" --resource ci/fixtures/kyverno/exempt.yaml
-grep -q 'pass: 0, fail: 0' "$W/exempt-namespace-ignored.log" || { echo "FAIL exempt-namespace-ignored: the kube-system pod was evaluated"; fail=1; }
-# karpenter-config-from-git: Argo CD may apply every NodePool and EC2NodeClass in Git.
-KPOL=(--resource gitops/karpenter/ec2nodeclass.yaml --resource gitops/karpenter/ec2nodeclass-gpu.yaml --resource gitops/karpenter/nodepool-general.yaml --resource gitops/karpenter/nodepool-gpu.yaml)
-check karpenter-config-argocd "${KY[@]}" -u ci/fixtures/kyverno/userinfo-argocd.yaml "${KPOL[@]}"
-grep -q 'pass: 4, fail: 0' "$W/karpenter-config-argocd.log" || { echo "FAIL karpenter-config-argocd: expected 4 passes"; fail=1; }
+
 
 echo "== EKS add-on configurations against the AWS schemas"
 check addon-config "${CI_BIN:-$PWD/.ci-bin}/venv/bin/python" ci/addon-config.py modules/eks/addons ci/schemas modules/eks/addons.tf modules/eks/karpenter.tf
@@ -254,6 +249,40 @@ check live-imds-probe-complies "${KY[@]}" --resource tests/live/imds-probe.yaml
 check live-spot-message sh -c "bash tests/live/spot-interruption.sh --print i-0123456789abcdef0 | python3 -c 'import json,sys; m=json.load(sys.stdin); assert (m[\"version\"],m[\"source\"],m[\"detail-type\"])==(\"0\",\"aws.ec2\",\"EC2 Spot Instance Interruption Warning\"), m; assert m[\"detail\"][\"instance-id\"]==\"i-0123456789abcdef0\" and m[\"resources\"][0].endswith(\"/i-0123456789abcdef0\"), m'"
 yq 'select(.kind=="VllmService") | .spec.gpuz = 0' tests/live/inference-cpu.yaml > "$W/neg-vllm.yaml"
 expect_reject neg-vllmservice-unknown-field "additional properties 'gpuz' not allowed" "${KC[@]}" "$W/neg-vllm.yaml"
+
+echo "== Soak (experiments/soak): alert rules, Alloy and kube-state-metrics values, the served model complies"
+check soak-rules-check "${PROM[@]}" check rules soak-rules.yaml
+check soak-rules-test  "${PROM[@]}" test rules soak-rules.test.yaml
+check soak-rules-mimirtool-lint mimirtool rules lint --dry-run observability/soak-rules.yaml
+check soak-rules-no-namespace sh -c "! grep -nE '^namespace:' observability/soak-rules.yaml || { echo 'namespace: set, sync uses the file name'; exit 1; }"
+check soak-alloy-render sh -c "helm template alloy '$W/alloy-$ALLOY_CHART_VERSION.tgz' -n monitoring -f experiments/soak/manifests/alloy-values.yaml > '$W/soak-alloy-render.yaml'"
+check soak-alloy-render-schema "${KC[@]}" "$W/soak-alloy-render.yaml"
+yq '.alloy.configMap.content' experiments/soak/manifests/alloy-values.yaml > "$W/soak.alloy"
+check soak-alloy-config "${ALLOY[@]}" /c/soak.alloy
+check soak-metrics-shipped python3 ci/metrics-shipped.py "$W/soak.alloy" observability/soak-rules.yaml
+check soak-ksm-render sh -c "helm template ksm '$W/kube-state-metrics-$KSM_CHART_VERSION.tgz' -n monitoring -f experiments/soak/manifests/ksm-values.yaml > '$W/soak-ksm-render.yaml'"
+check soak-ksm-render-schema "${KC[@]}" "$W/soak-ksm-render.yaml"
+check soak-manifests-schema "${KC[@]}" experiments/soak/manifests/serving.yaml experiments/soak/manifests/mlflow.yaml
+sed 's|__LOADGEN_IMAGE__|python:pinned|' experiments/soak/manifests/driver.yaml > "$W/soak-driver.yaml"
+check soak-driver-schema "${KC[@]}" "$W/soak-driver.yaml"
+check soak-scripts sh -c "bash -n experiments/soak/run.sh && bash -n experiments/soak/chaos.sh && python3 -m py_compile experiments/soak/driver.py experiments/soak/trace_week.py experiments/soak/chaos.py experiments/soak/promotion.py"
+# The VllmService the bridge writes from the soak's ModelPromotion: the same
+# target, run through every platform policy; require-signed-model must match it
+# (the soak's bucket has the platform's name precisely so that it does).
+python3 experiments/soak/promotion.py vllm:pinned Qwen/Qwen2.5-0.5B-Instruct \
+  https://github.com/MicheleCampi/eks-llm-inference-platform/.github/workflows/models-stage.yml@refs/heads/main 172.18.0.9 \
+  | "${CI_BIN:-$PWD/.ci-bin}/venv/bin/python" -c 'import json, sys, yaml; p = json.load(sys.stdin); t = p["spec"]["target"]; s = dict(t["spec"], model="s3://michele-eks-llm-models/qwen--qwen2.5-0.5b-instruct/7ae557604adf67be50417f59c2c2f167def9a775"); print(yaml.safe_dump({"apiVersion": "inference.michelecampi.dev/v1alpha1", "kind": "VllmService", "metadata": {"name": t["name"], "namespace": "soak", "labels": {"team": "soak"}}, "spec": s}))' > "$W/soak-vllmservice.yaml"
+check soak-model-schema "${KC[@]}" "$W/soak-vllmservice.yaml"
+check soak-model-complies "${KY[@]}" --resource "$W/soak-vllmservice.yaml"
+# The policy must match it: without modelSignature the same service is denied.
+yq 'del(.spec.modelSignature)' "$W/soak-vllmservice.yaml" > "$W/neg-soak-vllmservice.yaml"
+expect_reject neg-soak-model-unsigned "require-signed-model" "${KY[@]}" --resource "$W/neg-soak-vllmservice.yaml"
+check exempt-namespace-ignored "${KY[@]}" --resource ci/fixtures/kyverno/exempt.yaml
+grep -q 'pass: 0, fail: 0' "$W/exempt-namespace-ignored.log" || { echo "FAIL exempt-namespace-ignored: the kube-system pod was evaluated"; fail=1; }
+# karpenter-config-from-git: Argo CD may apply every NodePool and EC2NodeClass in Git.
+KPOL=(--resource gitops/karpenter/ec2nodeclass.yaml --resource gitops/karpenter/ec2nodeclass-gpu.yaml --resource gitops/karpenter/nodepool-general.yaml --resource gitops/karpenter/nodepool-gpu.yaml)
+check karpenter-config-argocd "${KY[@]}" -u ci/fixtures/kyverno/userinfo-argocd.yaml "${KPOL[@]}"
+grep -q 'pass: 4, fail: 0' "$W/karpenter-config-argocd.log" || { echo "FAIL karpenter-config-argocd: expected 4 passes"; fail=1; }
 # Scaled as in live #3 (5 replicas): allowed, because its PDB exists.
 sed 's/replicas: 0/replicas: 5/' tests/live/inflate.yaml > "$W/inflate-5.yaml"
 cmp -s tests/live/inflate.yaml "$W/inflate-5.yaml" && { echo "FAIL live-workload-5-replicas: mutation changed nothing"; fail=1; }

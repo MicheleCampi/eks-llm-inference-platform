@@ -1,0 +1,25 @@
+#cloud-config
+# The soak host's base: Docker, the tools run.sh needs, unattended security
+# updates without automatic reboots (a reboot is an incident, not a
+# maintenance task, during the 14 days), the inotify limits a 4-node kind
+# cluster needs (kind's known-issues page), and SSH by key only.
+package_update: true
+package_upgrade: true
+packages: [docker.io, git, jq, curl, python3-venv, python3-yaml, unattended-upgrades]
+write_files:
+  - path: /etc/sysctl.d/90-kind.conf
+    content: |
+      fs.inotify.max_user_watches = 524288
+      fs.inotify.max_user_instances = 512
+  - path: /etc/apt/apt.conf.d/51soak-no-reboot
+    content: |
+      Unattended-Upgrade::Automatic-Reboot "false";
+  - path: /etc/ssh/sshd_config.d/90-soak.conf
+    content: |
+      PasswordAuthentication no
+      PermitRootLogin prohibit-password
+runcmd:
+  - sysctl --system
+  - systemctl enable --now docker
+  - systemctl restart ssh
+  - mkdir -p /srv/soak

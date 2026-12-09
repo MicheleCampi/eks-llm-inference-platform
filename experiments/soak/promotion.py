@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""The ModelPromotion of the soak (README "Set-up"): the bridge resolves the
+MLflow alias `production` and writes the VllmService below with the version's
+location. Usage: promotion.py VLLM_IMAGE MODEL SIGNER S3_IP > promotion.json
+
+Same target as the bridge e2e (hack/e2e/run.sh) and the EKS service
+(tests/gameday/model.yaml), with the soak's topology: 2 replicas, one per
+model worker (zoneSpread Required over the kind workers' zone labels; the
+system worker has none, so no replica lands there), 2 exclusive cores each
+(cpuPolicy Exclusive, Guaranteed QoS on the static CPU manager), 6 GiB each
+(about 4.8 GB peak under load, experiments/canary-rollback amendment 5)."""
+import json
+import sys
+
+image, model, signer, s3_ip = sys.argv[1:5]
+print(json.dumps({
+    "apiVersion": "promotion.michelecampi.dev/v1alpha1",
+    "kind": "ModelPromotion",
+    "metadata": {"name": "qwen", "namespace": "soak"},
+    "spec": {
+        "registry": {"url": "http://mlflow.mlflow:5000"},
+        "model": "qwen2.5-0.5b-instruct",
+        "alias": "production",
+        "interval": "15s",
+        "target": {
+            "kind": "VllmService",
+            "name": "qwen",
+            "spec": {
+                "image": image,
+                "gpu": 0,
+                "cpu": "2",
+                "cpuPolicy": "Exclusive",
+                "memory": "6Gi",
+                "replicas": 2,
+                "zoneSpread": "Required",
+                "healthPath": "/health",
+                "warmupStrategy": "Eager",
+                "extraArgs": ["--load-format", "runai_streamer", "--served-model-name", model,
+                              "--max-model-len", "2048", "--dtype", "bfloat16"],
+                "modelSignature": {"identity": signer, "sizeLimit": "3Gi"},
+                "env": [
+                    {"name": "VLLM_CPU_KVCACHE_SPACE", "value": "1"},
+                    {"name": "HF_HUB_OFFLINE", "value": "1"},
+                    {"name": "AWS_REGION", "value": "eu-west-1"},
+                    {"name": "AWS_DEFAULT_REGION", "value": "eu-west-1"},
+                    # The soak's S3 server and its local keys (on EKS: Pod Identity).
+                    {"name": "AWS_ENDPOINT_URL", "value": f"http://{s3_ip}:8333"},
+                    {"name": "AWS_ACCESS_KEY_ID", "value": "soak"},
+                    {"name": "AWS_SECRET_ACCESS_KEY", "value": "soak"},
+                    {"name": "RUNAI_STREAMER_S3_USE_VIRTUAL_ADDRESSING", "value": "0"},
+                    {"name": "AWS_EC2_METADATA_DISABLED", "value": "true"},
+                ],
+            },
+        },
+    },
+}))

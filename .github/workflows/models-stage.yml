@@ -26,6 +26,11 @@ on:
         # The revision tests/gameday/model.yaml serves (Hub main on 2026-12-04).
         default: 7ae557604adf67be50417f59c2c2f167def9a775
         type: string
+      oci_mirror:
+        description: "Also publish the signed set as a public OCI image on GHCR (experiments/soak: the soak host has no AWS access)"
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 concurrency:
@@ -40,6 +45,10 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      # Only for the optional OCI mirror (inputs.oci_mirror): push to this
+      # owner's GHCR. The step that uses it runs after signing and never
+      # changes the signed files.
+      packages: write
     env:
       # A secret, so the runner masks it in every log line of the job from the
       # start, step env headers included (AWS_ROLE_ARN holds the account id).
@@ -47,6 +56,7 @@ jobs:
       # Inputs through env, never interpolated into a script.
       MODEL: ${{ inputs.model }}
       REVISION: ${{ inputs.revision }}
+      OCI_MIRROR: ${{ inputs.oci_mirror }}
       BUCKET: michele-eks-llm-models
       # The OpenSSF Model Signing CLI, the image and digest the operator's
       # model-verify container runs (vllm-coldstart-operator src/main.rs).
@@ -114,3 +124,30 @@ jobs:
             cat "$RUNNER_TEMP/staged/staged.json"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: OCI mirror of the signed set (experiments/soak)
+        # A model as an OCI image ("modelcar", as KServe serves models): FROM
+        # scratch, the signed directory under /model exactly as signed
+        # (model.sig included), the model's licence under /licenses (Apache-2.0
+        # for Qwen2.5-0.5B-Instruct; outside /model, so the signed set is
+        # unchanged). The soak host pulls it by digest into its own S3 server;
+        # the pod verifies the signature as on EKS, so the image registry is not
+        # trusted for integrity. Tag = the Hub commit sha.
+        if: env.OCI_MIRROR == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The licence label below is this model's: another model needs its own.
+          [ "$MODEL" = Qwen/Qwen2.5-0.5B-Instruct ] || { echo "::error::OCI mirror is set up for Qwen/Qwen2.5-0.5B-Instruct (Apache-2.0) only"; exit 1; }
+          sha=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["uri"].rsplit("/", 1)[1])' "$RUNNER_TEMP/staged/staged.json")
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no 40-hex revision in staged.json"; exit 1; }
+          repo=ghcr.io/michelecampi/models/$(echo "$MODEL" | tr '[:upper:]' '[:lower:]' | sed 's|/|--|')
+          ctx=$RUNNER_TEMP/oci; mkdir -p "$ctx/licenses"
+          cp -r "$RUNNER_TEMP/staged/model" "$ctx/model"
+          curl -fsSL -o "$ctx/licenses/LICENSE" "https://huggingface.co/$MODEL/resolve/$sha/LICENSE"
+          printf 'FROM scratch\nCOPY model /model\nCOPY licenses /licenses\nLABEL org.opencontainers.image.source=https://github.com/MicheleCampi/eks-llm-inference-platform org.opencontainers.image.licenses=Apache-2.0 org.opencontainers.image.revision=%s\n' "$sha" > "$ctx/Dockerfile"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build -q -t "$repo:$sha" "$ctx"
+          docker push -q "$repo:$sha"
+          digest=$(docker buildx imagetools inspect "$repo:$sha" --format '{{json .Manifest}}' | jq -r .digest)
+          docker logout ghcr.io
+          echo "OCI mirror: \`$repo:$sha@$digest\` (make the package public once, in its GHCR settings)" >> "$GITHUB_STEP_SUMMARY"
