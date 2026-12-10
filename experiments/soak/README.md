@@ -370,4 +370,6 @@ calendar sealed (amendment 3, hash only) -> start.
 (none yet; the soak has not started. Before the start, on 9 December, the
 pager, the status page, the weekly reports, change management and the data
 residency note were added: eks pull request #138; the upstream defects rule
-was added before the calendar seal.)
+was added before the calendar seal. The start moved to 11 December evening
+(host capacity, 9 December): the rules stay open until 26 December 18:30 UTC,
+the end plus a day.)
