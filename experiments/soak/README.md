@@ -394,7 +394,7 @@ per core under a 2-core quota and stalled for seconds per token, with the host
 96 % idle. Fix (eks pull request #144): phase `cpu-static` sets the policy in
 each model node's kubelet and restarts it; phase `models` stops when a
 replica sees other than 2 cores; `OMP_NUM_THREADS=2` as a guard. The
-calibration runs again after the fixes; no protocol value changed.
+calibration runs again after the fixes; no hypothesis or SLO value changed.
 
 Phase 0 finding (10 December, second): with the fix, phase `models` stopped
 without a message, twice. Applying the new spec started a rollout; the wait
