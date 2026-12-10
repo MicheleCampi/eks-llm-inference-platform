@@ -370,4 +370,27 @@ calendar sealed (amendment 3, hash only) -> start.
 (none yet; the soak has not started. Before the start, on 9 December, the
 pager, the status page, the weekly reports, change management and the data
 residency note were added: eks pull request #138; the upstream defects rule
-was added before the calendar seal.)
+was added before the calendar seal. The start moved to 11 December evening
+(host capacity, 9 December): the rules stay open until 26 December 18:30 UTC,
+the end plus a day.
+
+Pre-start finding (10 December): `SoakTelemetryAbsent` paged the phone six
+times between the rules sync (9 December 18:54 UTC) and phase 0, because
+`soak_window_open` bounds the rules at the end but not at the start, and the
+driver was not running yet. The alert chain worked end to end (rule, IRM,
+push); the missing start gate is a design gap. Mitigation before the start: a
+Grafana silence on `alertname=~"Soak.*"` until 11 December 18:31 UTC (the
+start), which also covers the 2-hour traffic trial of phase 0. A start gate
+in the rules is not added: promtool tests evaluate near epoch 0 and cannot
+express a future start time.
+
+Phase 0 finding (10 December): the first calibration stopped by its own rule
+(T = 93.7 s, P = 42.72 s; even 0.5 req/s broke T/P). The model nodes ran
+the `none` CPU manager: kind applies a node's `KubeletConfiguration` patch on
+the init node only, so `cpuManagerPolicy: static` never reached the workers.
+Each Guaranteed 2-CPU pod saw all 6 cores of its node, ran one OpenMP thread
+per core under a 2-core quota and stalled for seconds per token, with the host
+96 % idle. Fix (eks pull request #144): phase `cpu-static` sets the policy in
+each model node's kubelet and restarts it; phase `models` stops when a
+replica sees other than 2 cores; `OMP_NUM_THREADS=2` as a guard. The
+calibration ran again after the fix; no protocol value changed.)

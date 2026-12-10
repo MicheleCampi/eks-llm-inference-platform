@@ -12,14 +12,14 @@
 # karpenter-rules.yaml has no absent(): after a destroy it would page
 # forever. The soak's watchdog needs one, so every rule that can fire on
 # missing data is bounded by soak_window_open, which is 0 after
-# 2026-12-25T12:00:00Z (end of the soak plus a day, epoch 1798200000): the
+# 2026-12-26T18:30:00Z (end of the soak plus a day, epoch 1798309800): the
 # rules stop by themselves even if nobody deletes them.
 groups:
   - name: soak-sli
     interval: 1m
     rules:
       - record: soak_window_open
-        expr: vector(time() < bool 1798200000)
+        expr: vector(time() < bool 1798309800)
       # Availability: error ratio per window.
       - record: soak:availability_error:ratio_rate5m
         expr: sum(rate(soak_requests_total{outcome="error"}[5m])) / sum(rate(soak_requests_total[5m]))

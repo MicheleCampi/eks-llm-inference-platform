@@ -109,5 +109,5 @@ At start + 14 days: `bash run.sh snapshot`, then copy `/srv/soak/data`,
 `/srv/soak/evidence` and `/srv/soak/state/chaos-log.jsonl` off the host,
 reveal the calendar (`python3 chaos.py reveal /srv/soak/state/calendar.json`),
 `bash run.sh down`, and delete the VM. The alert rules stop by themselves on
-2026-12-25 12:00 UTC (`soak_window_open`); the PR that writes the evidence
+2026-12-26 18:30 UTC (`soak_window_open`); the PR that writes the evidence
 also removes `observability/soak-rules.yaml`.
