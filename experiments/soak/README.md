@@ -393,4 +393,10 @@ per core under a 2-core quota and stalled for seconds per token, with the host
 96 % idle. Fix (eks pull request #144): phase `cpu-static` sets the policy in
 each model node's kubelet and restarts it; phase `models` stops when a
 replica sees other than 2 cores; `OMP_NUM_THREADS=2` as a guard. The
-calibration ran again after the fix; no protocol value changed.)
+calibration ran again after the fix; no protocol value changed. On the
+first run with the fix, phase `models` stopped without a message: its wait
+passed on the old pods before the operator's rollout of the new spec, and
+reading the cores of the new, still starting pod failed. Run again once the
+rollout had ended (same tag v2.10.2), it was then followed by the
+calibration; the wait now requires the
+rollout of the spec just applied (eks pull request #145).)
