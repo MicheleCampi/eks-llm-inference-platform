@@ -31,8 +31,8 @@ platform's own components:
 ## Set-up (fixed here)
 
 **Host.** One VM used only for the soak, created for it and deleted after it
-(Hetzner Cloud CX53: 16 vCPU, 32 GB, 320 GB disk, hourly billing, 0.0481
-EUR/h list price read 2026-12-09; budget row and cap in platform-notes
+(Hetzner Cloud CX53: 16 vCPU, 32 GB, 320 GB disk, hourly billing, 0.0473
+EUR/h net list price read from the Hetzner API 2026-12-09, location hel1; budget row and cap in platform-notes
 `registro/BUDGET.md`). Not optim-dev: one vLLM pod reaches about 4.8 GB under
 load (experiments/canary-rollback, amendment 5) and a rollout without
 downtime keeps the old and the new pod up together; optim-dev has 7.5 GiB.
