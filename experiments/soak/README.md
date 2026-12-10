@@ -266,8 +266,9 @@ What a platform team owes the teams that use it, kept for the 14 days:
   together (Michele reviews and publishes them). The running soak stack
   changes only through a change pull request, as any other change. The
   postmortem links the upstream issue.
-- **Data residency:** the VM, and with it the request logs, is in Germany
-  (Hetzner fsn1). The Grafana Cloud stack (metrics, alerting, IRM) is in the
+- **Data residency:** the VM, and with it the request logs, is in Finland
+  (Hetzner hel1: on 9 December there was no CX53 capacity in fsn1 or nbg1;
+  `host/retry-apply.sh` created it in hel1 at 20:15 UTC). The Grafana Cloud stack (metrics, alerting, IRM) is in the
   United States (its IRM API is `oncall-prod-us-east-0`): the telemetry
   leaves the EU. It holds no personal data: the prompts are synthetic, only
   their lengths come from the trace, and the metrics carry no user labels.
