@@ -223,7 +223,9 @@ EOF
   fi
   S3_IP=$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' s3)
   python3 "$HERE/promotion.py" "$VLLM_IMAGE" "$MODEL" "$SIGNER" "$S3_IP" | ks apply -f - >/dev/null
-  wait_for "2 replicas Ready and Serving" 1800 sh -c "[ \"\$(kubectl --context kind-$CLUSTER -n $NS get mp qwen -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].reason}')\" = Serving ] && [ \"\$(kubectl --context kind-$CLUSTER -n $NS get vllmservice qwen -o jsonpath='{.status.readyReplicas}')\" = 2 ]"
+  # The VllmService status of operator v0.24.0 has phase and message only (no
+  # replica counts): the counts come from its Deployment.
+  wait_for "2 replicas Ready and Serving" 1800 sh -c "[ \"\$(kubectl --context kind-$CLUSTER -n $NS get mp qwen -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].reason}')\" = Serving ] && [ \"\$(kubectl --context kind-$CLUSTER -n $NS get vllmservice qwen -o jsonpath='{.status.phase}')\" = Ready ] && [ \"\$(kubectl --context kind-$CLUSTER -n $NS get deploy qwen -o jsonpath='{.status.readyReplicas}')\" = 2 ]"
   for p in $(ks get pods -l app=qwen -o name); do
     say "$p on $(ks get "$p" -o jsonpath='{.spec.nodeName}'), qos $(ks get "$p" -o jsonpath='{.status.qosClass}'), $(ks exec "$p" -c vllm -- grep Cpus_allowed_list /proc/1/status 2>/dev/null | tr -s '\t' ' ')"
   done
@@ -331,7 +333,7 @@ systemd)
   ;;
 
 status)
-  rdy=$(ks get vllmservice qwen -o jsonpath='{.status.phase} {.status.readyReplicas}/{.spec.replicas}' 2>/dev/null || echo "?")
+  rdy="$(ks get vllmservice qwen -o jsonpath='{.status.phase}' 2>/dev/null || echo "?") $(ks get deploy qwen -o jsonpath='{.status.readyReplicas}/{.spec.replicas}' 2>/dev/null || echo "?")"
   mp=$(ks get mp qwen -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}' 2>/dev/null || echo "?")
   m=$(ks exec deploy/soak-driver -- python3 -c 'import urllib.request as u; print(u.urlopen("http://127.0.0.1:9100/metrics").read().decode())' 2>/dev/null \
     | python3 -c '
