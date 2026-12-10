@@ -258,6 +258,14 @@ What a platform team owes the teams that use it, kept for the 14 days:
   A mitigation during an incident may be applied first and is recorded as an
   emergency change within 24 hours. The chaos runner's actions are not
   changes by a person: its log is the record, published with the calendar.
+- **Upstream defects:** when an incident's root cause is in an upstream
+  project (router, vLLM, Alloy, Prometheus, Argo CD, Kyverno, the operator's
+  dependencies), the postmortem names it, the defect is reduced to a minimal
+  reproduction outside the soak, and a fix with a test that fails before it
+  and passes after is offered upstream as an issue and a pull request
+  together (Michele reviews and publishes them). The running soak stack
+  changes only through a change pull request, as any other change. The
+  postmortem links the upstream issue.
 - **Data residency:** the VM, and with it the request logs, is in Germany
   (Hetzner fsn1). The Grafana Cloud stack (metrics, alerting, IRM) is in the
   United States (its IRM API is `oncall-prod-us-east-0`): the telemetry
@@ -360,4 +368,5 @@ calendar sealed (amendment 3, hash only) -> start.
 
 (none yet; the soak has not started. Before the start, on 9 December, the
 pager, the status page, the weekly reports, change management and the data
-residency note were added: eks pull request #138.)
+residency note were added: eks pull request #138; the upstream defects rule
+was added before the calendar seal.)
