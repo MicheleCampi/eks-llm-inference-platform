@@ -372,4 +372,14 @@ pager, the status page, the weekly reports, change management and the data
 residency note were added: eks pull request #138; the upstream defects rule
 was added before the calendar seal. The start moved to 11 December evening
 (host capacity, 9 December): the rules stay open until 26 December 18:30 UTC,
-the end plus a day.)
+the end plus a day.
+
+Pre-start finding (10 December): `SoakTelemetryAbsent` paged the phone six
+times between the rules sync (9 December 18:54 UTC) and phase 0, because
+`soak_window_open` bounds the rules at the end but not at the start, and the
+driver was not running yet. The alert chain worked end to end (rule, IRM,
+push); the missing start gate is a design gap. Mitigation before the start: a
+Grafana silence on `alertname=~"Soak.*"` until 11 December 18:31 UTC (the
+start), which also covers the 2-hour traffic trial of phase 0. A start gate
+in the rules is not added: promtool tests evaluate near epoch 0 and cannot
+express a future start time.)
