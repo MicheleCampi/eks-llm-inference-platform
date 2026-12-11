@@ -404,4 +404,17 @@ pod stayed Pending, Insufficient cpu: the rollout surges (`maxSurge` 1,
 and kindnet (0.1) left 1.9 for a 2-core pod. The planned promotions (C4-C6)
 need that surge, so each model worker now has 5 own cores, one taken from
 `system` (now 12-15), and the wait requires the rollout of the spec just
-applied (eks pull request #145).)
+applied (eks pull request #145).
+
+Phase 0 finding (11 December): the calibration failed a third time (T =
+149.8 s, P = 47.28 s) with the cores now exclusive. Measured in the pod,
+without router or client: 250 prompt tokens took 9-18 s, 1000 took 63 s,
+15-28 tokens/s of prefill. The CX53's CPU is an AMD EPYC Rome with AVX2 and
+no AVX-512 or bf16 instructions, so vLLM's `bfloat16` was emulated; the
+earlier CPU steps ran on Xeons with AVX-512. The machine was chosen by
+price, vCPU and RAM without checking the instruction set: a selection miss.
+Fix: `--dtype float32`, native on AVX2, and phase `up` logs the host's
+instruction set. A host with AVX-512 (CPX62) costs about 60 EUR for 14 days,
+three times the cap, and was not taken. Capacity numbers of this soak are
+therefore not comparable with steps 6-6d; the soak's claims are about
+operating the service, at the capacity this host has.)

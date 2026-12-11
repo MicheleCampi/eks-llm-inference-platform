@@ -36,7 +36,10 @@ print(json.dumps({
                 "healthPath": "/health",
                 "warmupStrategy": "Eager",
                 "extraArgs": ["--load-format", "runai_streamer", "--served-model-name", model,
-                              "--max-model-len", "2048", "--dtype", "bfloat16"],
+                              # float32: the soak host's CPU (AMD EPYC Rome) has AVX2
+                              # but no AVX-512/bf16, where bfloat16 is emulated and
+                              # prefill ran at 15-28 tokens/s (phase 0, 11/12).
+                              "--max-model-len", "2048", "--dtype", "float32"],
                 "modelSignature": {"identity": signer, "sizeLimit": "3Gi"},
                 "env": [
                     {"name": "VLLM_CPU_KVCACHE_SPACE", "value": "1"},
