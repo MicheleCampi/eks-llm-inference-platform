@@ -46,6 +46,10 @@ print(json.dumps({
                     # One OpenMP thread per exclusive core: guard in case the
                     # pod sees more cores than its quota (phase 0, 10/12).
                     {"name": "OMP_NUM_THREADS", "value": "2"},
+                    # Both exclusive cores for the OpenMP threads: vLLM's CPU
+                    # backend keeps one for the frontend by default, half of a
+                    # 2-core replica (vLLM #69464 notes, phase 0, 11/12).
+                    {"name": "VLLM_CPU_NUM_OF_RESERVED_CPU", "value": "0"},
                     {"name": "HF_HUB_OFFLINE", "value": "1"},
                     {"name": "AWS_REGION", "value": "eu-west-1"},
                     {"name": "AWS_DEFAULT_REGION", "value": "eu-west-1"},
