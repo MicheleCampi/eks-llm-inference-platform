@@ -421,8 +421,52 @@ operating the service, at the capacity this host has. In float32 the
 weights take 3.2 GiB and the 1 GiB KV cache no longer fit in 6 GiB (the new
 pod failed at start, the old ones kept serving): each replica gets 8 GiB.
 In float32, T fell from 149.8 s to 23.8 s, but 0.5 req/s, the ladder's
-first rung, broke T (TTFT p95 30.2 s): C is below 0.5 req/s here. The
+first rung, broke T (TTFT p95 30.2 s), so C looked below 0.5 req/s. The
 ladder gets rungs 0.125 and 0.25 (same pass rule), and vLLM is told to give
 both exclusive cores to its OpenMP threads (`VLLM_CPU_NUM_OF_RESERVED_CPU=0`;
 by default it keeps one of the two for its frontend). The week's traffic is
 scaled to the C measured; a low C is this host's, stated, not hidden.)
+
+### Amendment 2 (11 December): phase 0 values
+
+Measured on the soak host (tag v2.10.6) and written before the start:
+
+- **T = 13.0 s, P = 46.11 s** (2 x p95 of TTFT and TPOT, one request at a
+  time, 40 requests). P is loose: the TPOT p95 is set by a few requests
+  with long pauses (TPOT p50 about 0.2 s), so in practice the latency SLO
+  bites through T. The rule was fixed before phase 0 and is kept.
+- **C = 0.5 req/s** with 2 replicas through the router (0.125, 0.25, 0.5
+  pass; 1 fails; 0.75 fails).
+- **Week schedule:** 182,011 requests per week (chat 112,763, code 69,248),
+  mean 0.30 req/s, busiest minute 0.9 req/s (1.8 x C), 1,237 minutes above
+  C; schedule sha256 9a817022...ba335a9.
+- **Trial** (driver from 19:12:45 UTC, 2 hours): 2,987 requests, 0 errors, 45 slow (1.5 %
+  not good, budget 5 %); host RAM peak 18 of 30 GiB, load (1 min) peak
+  5.16 on 16 vCPU; model nodes 2.06 cores and 7.5-7.9 GiB each, system
+  node 0.28 cores and 2.6 GiB, control plane 0.23 cores and 1.3 GiB; disk
+  13 % (36 of 301 GB); **361 active series**
+  (free tier: 10,000).
+- **Prometheus:** prometheus-prod-56-prod-us-east-2.grafana.net, United
+  States, as declared in "Data residency".
+- **Public status page:** /public-dashboards/4a0c5116da7940b6b7a72f7e2eba4bf8
+  on the Grafana stack.
+- **Start:** 11 December 22:00 UTC (epoch 1797026400); end 25 December
+  22:00 UTC. The driver started with the trial and is not restarted at the
+  start: it plays the week on the wall clock, and data before the start is
+  left out of every result. The Grafana silence on `alertname=~"Soak.*"`
+  is expired at the start.
+
+Pre-start finding (11 December): the telemetry never reached Grafana before
+19:41 UTC. Alloy's remote write got `401 invalid token`: on 9 December a
+token of another service was stored as the metrics token. A Grafana token
+for the access policy `soak-metrics-write` replaced it (11 December 19:40
+UTC), and the misplaced token was rotated at its provider (19:53 UTC). This was the
+cause of the `SoakTelemetryAbsent` pages before phase 0, besides the missing
+start gate. It also means the first 28 minutes of the trial have no
+telemetry; host RAM, CPU and disk were read on the host for the whole trial.
+
+### Amendment 3 (11 December): chaos calendar sealed
+
+`run.sh seal 1797026400`, sha256 58a6fa0961b439d045ec4a22b66fc8903bcedff9fa562f5f2444e464f036edfe
+(sealed 21:15:49 UTC). The calendar file stays on the
+host, unopened until the end.
