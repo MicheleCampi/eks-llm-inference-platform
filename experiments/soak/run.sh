@@ -68,6 +68,7 @@ up)
   : "${GC_PROM_URL:?}" "${GC_PROM_USER:?}" "${GC_PROM_TOKEN:?}"
   say "host: $(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1), $(nproc) cpus, $(awk '/MemTotal/ {printf "%.1f GiB", $2/1048576}' /proc/meminfo), disk free $(df -h --output=avail "$SOAK_DIR" | tail -1)"
   [ "$(nproc)" -ge 16 ] || { say "the CPU layout of versions.env needs 16 cpus"; exit 1; }
+  say "host ISA: $(grep -o -wE 'avx2|avx512f|avx512_bf16|amx_bf16' /proc/cpuinfo | sort -u | paste -sd' ') (README phase 0 finding, 11/12)"
   # The kubelets' serving certificates signed by the cluster CA
   # (serverTLSBootstrap), so Alloy verifies TLS when it reads cAdvisor.
   model_worker() { cat <<EOF
@@ -219,6 +220,9 @@ EOF
   fi
   S3_IP=$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' s3)
   python3 "$HERE/promotion.py" "$VLLM_IMAGE" "$MODEL" "$SIGNER" "$S3_IP" | ks apply -f - >/dev/null
+  # Time for the operator to carry a changed spec into the Deployment, so the
+  # wait below sees its rollout (3 pods) and not the old pods (phase 0, 11/12).
+  sleep 30
   # The VllmService status of operator v0.24.0 has phase and message only (no
   # replica counts): the counts come from its Deployment.
   # The rollout must be the one of the spec just applied: its Deployment
