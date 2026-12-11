@@ -381,7 +381,8 @@ for l in sys.stdin:
     m = re.match(r"soak_requests_total\{workload=\"(\w+)\",outcome=\"(\w+)\"\} (\d+)", l)
     if m: c[m[2]] = c.get(m[2], 0) + int(m[3])
 n = sum(c.values()) or 1
-print(f"requests {n} (since driver start), errors {c.get(\"error\",0)/n:.3%} of 0.5 %, not good {(n-c.get(\"good\",0))/n:.2%} of 5 %")' || echo "driver ?")
+e, bad = c.get("error", 0) / n, (n - c.get("good", 0)) / n
+print(f"requests {n} (since driver start), errors {e:.3%} of 0.5 %, not good {bad:.2%} of 5 %")' || echo "driver ?")
   echo "$(ts) vllm $rdy, promotion $mp, $m, RAM $(free -g | awk '/^Mem:/{print $3"/"$2}') GiB, disk $(df -h --output=pcent "$SOAK_DIR" | tail -1 | tr -d ' ')"
   ;;
 
