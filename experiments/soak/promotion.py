@@ -7,7 +7,7 @@ Same target as the bridge e2e (hack/e2e/run.sh) and the EKS service
 (tests/gameday/model.yaml), with the soak's topology: 2 replicas, one per
 model worker (zoneSpread Required over the kind workers' zone labels; the
 system worker has none, so no replica lands there), 2 exclusive cores each
-(cpuPolicy Exclusive, Guaranteed QoS on the static CPU manager), 6 GiB each
+(cpuPolicy Exclusive, Guaranteed QoS on the static CPU manager), 8 GiB each (float32 weights 3.2 GiB + 1 GiB KV cache)
 (about 4.8 GB peak under load, experiments/canary-rollback amendment 5)."""
 import json
 import sys
@@ -30,7 +30,7 @@ print(json.dumps({
                 "gpu": 0,
                 "cpu": "2",
                 "cpuPolicy": "Exclusive",
-                "memory": "6Gi",
+                "memory": "8Gi",
                 "replicas": 2,
                 "zoneSpread": "Required",
                 "healthPath": "/health",
