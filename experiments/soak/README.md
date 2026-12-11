@@ -417,4 +417,6 @@ Fix: `--dtype float32`, native on AVX2, and phase `up` logs the host's
 instruction set. A host with AVX-512 (CPX62) costs about 60 EUR for 14 days,
 three times the cap, and was not taken. Capacity numbers of this soak are
 therefore not comparable with steps 6-6d; the soak's claims are about
-operating the service, at the capacity this host has.)
+operating the service, at the capacity this host has. In float32 the
+weights take 3.2 GiB and the 1 GiB KV cache no longer fit in 6 GiB (the new
+pod failed at start, the old ones kept serving): each replica gets 8 GiB.)
