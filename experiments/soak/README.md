@@ -45,9 +45,10 @@ static CPU manager, the vLLM pods) and `system` (label `pool=system`,
 everything else). Kubernetes 1.36 node image, as the other kind experiments.
 Each kind node is a container pinned to its own cores with
 `docker update --cpuset-cpus`, and each model worker's kubelet may hand out as
-exclusive only its own four cores (`reservedSystemCPUs` = the rest): cores 2-5
-for `zone-a`, 6-9 for `zone-b`, 0-1 for the control plane and the model
-workers' shared pool, 10-15 for `system` (`versions.env`; checked in phase 0
+exclusive only its own five cores (`reservedSystemCPUs` = the rest): cores
+2-5 and 10 for `zone-a`, 6-9 and 11 for `zone-b`, 0-1 for the control plane
+and the model workers' shared pool, 12-15 for `system`; five, so that a
+rollout's surge pod fits beside the replica (`versions.env`; checked in phase 0
 from each vLLM container's `Cpus_allowed_list`). The kubelets' serving
 certificates are signed by the cluster CA (`serverTLSBootstrap`), so the
 telemetry reads cAdvisor with TLS verified, as on EKS.
@@ -393,4 +394,14 @@ per core under a 2-core quota and stalled for seconds per token, with the host
 96 % idle. Fix (eks pull request #144): phase `cpu-static` sets the policy in
 each model node's kubelet and restarts it; phase `models` stops when a
 replica sees other than 2 cores; `OMP_NUM_THREADS=2` as a guard. The
-calibration ran again after the fix; no protocol value changed.)
+calibration runs again after the fixes; no hypothesis or SLO value changed.
+
+Phase 0 finding (10 December, second): with the fix, phase `models` stopped
+without a message, twice. Applying the new spec started a rollout; the wait
+passed on the old pods, and reading the cores of the new pod failed. That
+pod stayed Pending, Insufficient cpu: the rollout surges (`maxSurge` 1,
+`maxUnavailable` 0), and with 4 own cores per model worker the replica (2)
+and kindnet (0.1) left 1.9 for a 2-core pod. The planned promotions (C4-C6)
+need that surge, so each model worker now has 5 own cores, one taken from
+`system` (now 12-15), and the wait requires the rollout of the spec just
+applied (eks pull request #145).)

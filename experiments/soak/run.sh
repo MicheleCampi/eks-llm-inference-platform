@@ -103,12 +103,6 @@ $(model_worker zone-a)
 $(model_worker zone-b)
 EOF
   kind get clusters | grep -qx "$CLUSTER" || kind create cluster --name "$CLUSTER" --image "$KIND_NODE_IMAGE" --config "$STATE/kind.yaml" --wait 180s | tee -a "$LOG"
-  # CPU layout: each node container on its own cores (README "Set-up").
-  docker update --cpuset-cpus "$CPUS_CONTROL_PLANE" "$CLUSTER-control-plane" >/dev/null
-  docker update --cpuset-cpus "$CPUS_SYSTEM" "$CLUSTER-worker" >/dev/null
-  docker update --cpuset-cpus "$CPUS_MODEL_A" "$CLUSTER-worker2" >/dev/null
-  docker update --cpuset-cpus "$CPUS_MODEL_B" "$CLUSTER-worker3" >/dev/null
-  for n in control-plane worker worker2 worker3; do say "node $CLUSTER-$n cpuset $(docker inspect -f '{{.HostConfig.CpusetCpus}}' "$CLUSTER-$n")"; done
   bash "$0" cpu-static
   wait_for "kubelet serving CSRs" 120 sh -c "[ \$(kubectl --context kind-$CLUSTER get csr --no-headers 2>/dev/null | grep -c kubelet-serving) -ge 4 ]"
   for c in $(k get csr --no-headers | awk '/kubelet-serving/ && /Pending/ {print $1}'); do k certificate approve "$c" >/dev/null; done
@@ -227,12 +221,15 @@ EOF
   python3 "$HERE/promotion.py" "$VLLM_IMAGE" "$MODEL" "$SIGNER" "$S3_IP" | ks apply -f - >/dev/null
   # The VllmService status of operator v0.24.0 has phase and message only (no
   # replica counts): the counts come from its Deployment.
-  wait_for "2 replicas Ready and Serving" 1800 sh -c "[ \"\$(kubectl --context kind-$CLUSTER -n $NS get mp qwen -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].reason}')\" = Serving ] && [ \"\$(kubectl --context kind-$CLUSTER -n $NS get vllmservice qwen -o jsonpath='{.status.phase}')\" = Ready ] && [ \"\$(kubectl --context kind-$CLUSTER -n $NS get deploy qwen -o jsonpath='{.status.readyReplicas}')\" = 2 ]"
+  # The rollout must be the one of the spec just applied: its Deployment
+  # carries this spec's OMP_NUM_THREADS and only 2 pods, all updated and
+  # ready (phase 0 finding, 10/12: the wait passed on the old pods).
+  wait_for "2 replicas Ready and Serving" 1800 sh -c "[ \"\$(kubectl --context kind-$CLUSTER -n $NS get mp qwen -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].reason}')\" = Serving ] && [ \"\$(kubectl --context kind-$CLUSTER -n $NS get vllmservice qwen -o jsonpath='{.status.phase}')\" = Ready ] && [ \"\$(kubectl --context kind-$CLUSTER -n $NS get deploy qwen -o jsonpath='{.spec.template.spec.containers[?(@.name==\"inference\")].env[?(@.name==\"OMP_NUM_THREADS\")].value}')\" = 2 ] && [ \"\$(kubectl --context kind-$CLUSTER -n $NS get deploy qwen -o jsonpath='{.metadata.generation}/{.status.observedGeneration} {.status.replicas}/{.status.updatedReplicas}/{.status.readyReplicas}')\" = \"\$(kubectl --context kind-$CLUSTER -n $NS get deploy qwen -o jsonpath='{.metadata.generation}/{.metadata.generation}') 2/2/2\" ] && [ \"\$(kubectl --context kind-$CLUSTER -n $NS get pods -l app=qwen --no-headers | wc -l)\" = 2 ]"
   # Each replica on 2 exclusive cores (Guaranteed, static CPU manager): a pod
   # that sees more cores than its quota runs one OpenMP thread per core and
   # stalls (phase 0 finding, 10/12): stop here rather than calibrate that.
   for p in $(ks get pods -l app=qwen -o name); do
-    cpus=$(ks exec "$p" -c inference -- grep Cpus_allowed_list /proc/1/status | awk '{print $2}')
+    cpus=$(ks exec "$p" -c inference -- grep Cpus_allowed_list /proc/1/status | awk '{print $2}') || { say "$p: cannot read its cpus (kubectl exec failed)"; exit 1; }
     say "$p on $(ks get "$p" -o jsonpath='{.spec.nodeName}'), qos $(ks get "$p" -o jsonpath='{.status.qosClass}'), Cpus_allowed_list $cpus"
     n=$(python3 -c 'import sys; print(sum(int(b)-int(a)+1 for a,_,b in (r.partition("-") if "-" in r else (r,"",r) for r in sys.argv[1].split(","))))' "$cpus")
     [ "$n" = 2 ] || { say "$p sees $n cpus, not 2: static CPU manager not in effect (run.sh cpu-static)"; exit 1; }
@@ -243,10 +240,19 @@ cpu-static)
   # Static CPU manager on the model nodes (README "Set-up"), idempotent. kind
   # ignores a worker's KubeletConfiguration patch, so the kubelet config is
   # edited in the node and the kubelet restarted; the old state file must go
-  # when the policy changes, or the kubelet refuses to start.
+  # when the policy or the reserved cores change, or the kubelet refuses to
+  # start; running pods keep their cores. Each model node has 5 cores of its
+  # own, so a rollout's surge pod (2 more) fits beside the replica (phase 0
+  # finding, 10/12: with 4, it stayed Pending).
+  # CPU layout: each node container on its own cores (README "Set-up").
+  docker update --cpuset-cpus "$CPUS_CONTROL_PLANE" "$CLUSTER-control-plane" >/dev/null
+  docker update --cpuset-cpus "$CPUS_MODEL_A" "$CLUSTER-worker2" >/dev/null
+  docker update --cpuset-cpus "$CPUS_MODEL_B" "$CLUSTER-worker3" >/dev/null
+  docker update --cpuset-cpus "$CPUS_SYSTEM" "$CLUSTER-worker" >/dev/null
+  for n in control-plane worker worker2 worker3; do say "node $CLUSTER-$n cpuset $(docker inspect -f '{{.HostConfig.CpusetCpus}}' "$CLUSTER-$n")"; done
   for nr in "$CLUSTER-worker2:$RESERVED_MODEL_A" "$CLUSTER-worker3:$RESERVED_MODEL_B"; do
     node=${nr%%:*}; reserved=${nr#*:}
-    if ! docker exec "$node" grep -qx 'cpuManagerPolicy: static' /var/lib/kubelet/config.yaml; then
+    if ! { docker exec "$node" grep -qx 'cpuManagerPolicy: static' /var/lib/kubelet/config.yaml && docker exec "$node" grep -qx "reservedSystemCPUs: \"$reserved\"" /var/lib/kubelet/config.yaml; }; then
       docker exec "$node" sed -i '/^cpuManagerPolicy:/d;/^reservedSystemCPUs:/d' /var/lib/kubelet/config.yaml
       printf 'cpuManagerPolicy: static\nreservedSystemCPUs: "%s"\n' "$reserved" | docker exec -i "$node" tee -a /var/lib/kubelet/config.yaml >/dev/null
       docker exec "$node" rm -f /var/lib/kubelet/cpu_manager_state
