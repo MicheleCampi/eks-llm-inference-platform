@@ -310,7 +310,8 @@ PY
 )
   say "calibrate: T = $T s, P = $P s (2 x p95, one request at a time)"
   pass=0; fail=
-  for r in 0.5 1 2 4 8 16; do
+  # Rungs below trace-replay's 0.5: the AVX2 host serves less (phase 0, 11/12).
+  for r in 0.125 0.25 0.5 1 2 4 8 16; do
     calib "calib-$(echo "$r" | tr . p)" --arm calib-rate --url "$URL" --model "$MODEL" --lengths /in/lengths.json \
       --poisson "$r" --duration 60 --ttft-slo "$T" --tpot-slo "$P" --seed 20261210 >/dev/null
     if python3 - "$STATE/calib-$(echo "$r" | tr . p).jsonl" "$T" "$P" <<'PY'
@@ -321,7 +322,7 @@ sys.exit(0 if ok else 1)
 PY
     then pass=$r; else fail=$r; break; fi
   done
-  [ "$pass" != 0 ] || { say "calibrate: even 0.5 req/s breaks T/P; stop"; exit 1; }
+  [ "$pass" != 0 ] || { say "calibrate: even 0.125 req/s breaks T/P; stop"; exit 1; }
   if [ -n "$fail" ]; then
     mid=$(python3 -c "print(round(($pass + $fail) / 2, 3))")
     calib calib-mid --arm calib-rate --url "$URL" --model "$MODEL" --lengths /in/lengths.json \

@@ -419,4 +419,10 @@ three times the cap, and was not taken. Capacity numbers of this soak are
 therefore not comparable with steps 6-6d; the soak's claims are about
 operating the service, at the capacity this host has. In float32 the
 weights take 3.2 GiB and the 1 GiB KV cache no longer fit in 6 GiB (the new
-pod failed at start, the old ones kept serving): each replica gets 8 GiB.)
+pod failed at start, the old ones kept serving): each replica gets 8 GiB.
+In float32, T fell from 149.8 s to 23.8 s, but 0.5 req/s, the ladder's
+first rung, broke T (TTFT p95 30.2 s): C is below 0.5 req/s here. The
+ladder gets rungs 0.125 and 0.25 (same pass rule), and vLLM is told to give
+both exclusive cores to its OpenMP threads (`VLLM_CPU_NUM_OF_RESERVED_CPU=0`;
+by default it keeps one of the two for its frontend). The week's traffic is
+scaled to the C measured; a low C is this host's, stated, not hidden.)
