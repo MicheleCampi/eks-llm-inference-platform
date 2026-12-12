@@ -30,11 +30,13 @@ spec:
   model: Qwen/Qwen2.5-0.5B-Instruct
   replicas: 1
   warmupStrategy: Eager
-  # vLLM CPU release v0.34.0 (amd64), pinned by digest, read from Docker
-  # Hub on 2026-11-21; 1.80 GB compressed (v0.11.2 on ECR Public was 1.12 GB,
+  # vLLM CPU release v0.35.0 (amd64, 2026-12-08), pinned by digest, read
+  # from Docker Hub on 2026-12-12: v0.34.0 (read 2026-11-21) carried two
+  # fixable CRITICAL CVEs in linux-libc-dev, v0.35.0 none (ci/image-scan.sh).
+  # v0.34.0 was 1.80 GB compressed (v0.11.2 on ECR Public was 1.12 GB,
   # used for the evidence up to 2026-11-21). Same image as the operator's
-  # first-request CI job (operator #99).
-  image: docker.io/vllm/vllm-openai-cpu:v0.34.0-x86_64@sha256:b14c3a46a4b08852b32528643e070d57f3731cccb0fa33ef86d4f3b3f8ac36c4
+  # CPU example and the newest arm of its compatibility matrix (operator #112).
+  image: docker.io/vllm/vllm-openai-cpu:v0.35.0-x86_64@sha256:5af55dea0e78377c16e1c54d328e6a39134d62ea6c88374fd6bebe2918977a35
   gpu: 0
   cpu: "1"
   memory: 6Gi
