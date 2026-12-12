@@ -1,0 +1,18 @@
+# Tracing on, every request: Envoy creates the root span of a request that
+# arrives without a sampling decision and otherwise follows the client's
+# (W3C traceparent); EPP follows its parent; both export OTLP to Jaeger.
+# Sampling 100 % is for the measurement; production samples a fraction
+# (the chart's default is 10 %) or keeps tail-sampled errors and slow ones.
+router:
+  tracing:
+    enabled: true
+    otelExporterEndpoint: http://jaeger:4317
+    sampling:
+      sampler: parentbased_traceidratio
+      samplerArg: "1.0"
+  proxy:
+    tracing:
+      enabled: true
+      collectorEndpoint: jaeger:4317
+      serviceName: envoy-proxy
+      samplingPercentage: 100
