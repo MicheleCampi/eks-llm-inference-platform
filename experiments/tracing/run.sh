@@ -65,7 +65,10 @@ router)
     --set router.epp.image.tag="$EPP_IMAGE_TAG" --set router.proxy.image="$ENVOY_IMAGE" \
     --set router.proxy.upstreamIdleTimeout="${ENVOY_UPSTREAM_IDLE_S}s" >/dev/null
   k rollout status deploy/router-epp --timeout=300s | tee -a "$LOG"
-  k get configmap -o name | while read -r cm; do k get "$cm" -o yaml | grep -q 'envoy.tracers.opentelemetry' && echo "envoy tracer configured in $cm"; done | tee -a "$LOG"
+  # A ConfigMap without the tracer is not an error; no ConfigMap with it is.
+  traced=$(k get configmap -o name | while read -r cm; do if k get "$cm" -o yaml | grep -q 'envoy.tracers.opentelemetry'; then echo "$cm"; fi; done)
+  [ -n "$traced" ] || { echo "no Envoy ConfigMap carries the OpenTelemetry tracer"; exit 1; }
+  say "envoy tracer configured in $traced"
   sleep 15  # EPP discovers the pods and scrapes their metrics at least once
   say "router $ROUTER_VERSION with tracing (Envoy and EPP, 100 % of client-sampled requests)"
   ;;
