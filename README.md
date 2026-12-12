@@ -1,6 +1,6 @@
 # eks-llm-inference-platform
 
-[![ci](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/workflows/ci.yml)
+[![ci](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/workflows/ci.yml) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/MicheleCampi/eks-llm-inference-platform/badge)](https://scorecard.dev/viewer/?uri=github.com/MicheleCampi/eks-llm-inference-platform)
 
 An AWS EKS cluster provisioned with Terraform, where ArgoCD deploys a
 Kubernetes operator from Git and the only manual `kubectl apply`s are the
