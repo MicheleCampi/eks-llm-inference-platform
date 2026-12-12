@@ -8,11 +8,21 @@ the runner from the start of the job. Required, per job:
      secret masks nothing)
   3. each step that sets AWS_ROLE_ARN fails if the assumed role's account is
      not that secret (a wrong secret masks the wrong number)
+Exempt: a job whose OIDC token signs an OpenSSF Scorecard result
+(ossf/scorecard-action) and that touches no AWS role or action; Scorecard's
+publishing rules forbid the env and the guard step above in that job.
 Usage: check-account-mask.py WORKFLOW..."""
 import sys, yaml
 REF = "${{ secrets.AWS_ACCOUNT_ID }}"
 GUARD = '[[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]]'
 MATCH = '[ "$acct" = "$AWS_ACCOUNT_ID" ]'
+
+def scorecard_only(job):
+    steps = job.get("steps") or []
+    uses = [s.get("uses") or "" for s in steps]
+    return any(u.startswith("ossf/scorecard-action@") for u in uses) and not any(
+        u.startswith("aws-actions/") or "AWS_ROLE_ARN" in (s.get("env") or {})
+        for u, s in zip(uses, steps))
 
 def oidc(perms):
     return perms == "write-all" or (isinstance(perms, dict) and perms.get("id-token") == "write")
@@ -21,7 +31,7 @@ bad, n = [], 0
 for f in sys.argv[1:]:
     wf = yaml.safe_load(open(f))
     for name, job in (wf.get("jobs") or {}).items():
-        if not oidc(job.get("permissions", wf.get("permissions"))):
+        if not oidc(job.get("permissions", wf.get("permissions"))) or scorecard_only(job):
             continue
         n += 1
         where = f"{f}:{name}"
