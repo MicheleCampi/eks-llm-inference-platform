@@ -1,0 +1,46 @@
+# Jaeger v2 all-in-one: OTLP receiver (gRPC 4317), in-memory store, query API
+# and UI (16686). One replica, no persistence: traces live as long as the
+# job. In production this is an OpenTelemetry Collector in front of a
+# durable store (Tempo, Jaeger with a backend); the protocol on the wire is
+# the same OTLP.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jaeger
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: jaeger}
+  template:
+    metadata:
+      labels: {app: jaeger}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: jaeger
+          image: __JAEGER_IMAGE__
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          ports:
+            - {name: otlp-grpc, containerPort: 4317}
+            - {name: query, containerPort: 16686}
+          readinessProbe:
+            httpGet: {path: /, port: 16686}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger
+spec:
+  selector: {app: jaeger}
+  ports:
+    - {name: otlp-grpc, port: 4317, targetPort: 4317}
+    - {name: query, port: 16686, targetPort: 16686}

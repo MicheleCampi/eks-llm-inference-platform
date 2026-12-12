@@ -1,0 +1,80 @@
+# vLLM CPU as in prefix-routing (2 replicas of Qwen2.5-0.5B, 2 cores each,
+# no core shared), with OpenTelemetry tracing on: --otlp-traces-endpoint
+# exports one span per request (llm_request) with the engine's own
+# breakdown: time in queue, prefill, decode (gen_ai.latency.*), as child of
+# the trace context Envoy puts in the request (traceparent). The image ships
+# the OpenTelemetry packages (vLLM requirements/common.txt at v0.34.0).
+# Prefix caching stays on with vLLM's default cache size: the prompts here
+# share no prefix, so it does not change the measurement.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: model
+spec:
+  serviceName: model-headless
+  replicas: 2
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app: model
+  template:
+    metadata:
+      labels:
+        app: model
+    spec:
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: vllm
+          image: vllm-cpu-ci:pinned
+          imagePullPolicy: Never
+          # Root, as the image runs; no privilege escalation; read-only root
+          # filesystem, with every cache vLLM writes moved to /tmp (emptyDir).
+          # Capabilities are kept: vLLM CPU binds its threads to cores (libnuma).
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          command: ["bash", "-c"]
+          args:
+            - |
+              i=${HOSTNAME##*-}
+              export VLLM_CPU_OMP_THREADS_BIND=$([ "$i" = 0 ] && echo 0-1 || echo 2-3)
+              echo "replica $i bound to cores $VLLM_CPU_OMP_THREADS_BIND"
+              exec vllm serve "$MODEL" --revision "$MODEL_REVISION" --tokenizer-revision "$MODEL_REVISION" \
+                --port 8000 --dtype bfloat16 --max-model-len 2048 \
+                --otlp-traces-endpoint jaeger:4317
+          env:
+            - {name: MODEL, value: __MODEL__}
+            - {name: MODEL_REVISION, value: __MODEL_REVISION__}
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: VLLM_CPU_KVCACHE_SPACE, value: "1"}
+            - {name: VLLM_CPU_NUM_OF_RESERVED_CPU, value: "0"}
+            - {name: OTEL_SERVICE_NAME, value: vllm}
+            - {name: OTEL_EXPORTER_OTLP_TRACES_PROTOCOL, value: grpc}
+            - {name: VLLM_HTTP_TIMEOUT_KEEP_ALIVE, value: "__KEEPALIVE__"}
+            - {name: VLLM_CACHE_ROOT, value: /tmp/vllm}
+            - {name: TRITON_CACHE_DIR, value: /tmp/triton}
+            - {name: XDG_CONFIG_HOME, value: /tmp/config}
+          ports:
+            - {name: http, containerPort: 8000}
+          startupProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: "1", memory: 3Gi}
+            limits: {memory: 5Gi}
+          volumeMounts:
+            - {name: hf, mountPath: /root/.cache/huggingface}
+            - {name: shm, mountPath: /dev/shm}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: hf
+          hostPath: {path: /hf-cache, type: Directory}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 1Gi}
+        - name: tmp
+          emptyDir: {sizeLimit: 2Gi}
