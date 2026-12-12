@@ -1,0 +1,125 @@
+name: tracing
+
+# One trace per request across Envoy, the EPP and vLLM, on kind, on a
+# GitHub-hosted runner: zero cloud cost. Protocol and hypotheses in
+# experiments/tracing/README.md, results in docs/evidence/. It measures, it
+# does not gate.
+
+on:
+  pull_request:
+    paths:
+      - experiments/tracing/**
+      - .github/workflows/tracing.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tracing-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KIND_VERSION: v0.33.0
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+
+jobs:
+  run:
+    name: trace the inference path (vLLM CPU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Runner CPU (vLLM CPU needs AVX-512 in this set-up)
+        id: cpu
+        # Same rule as prefix-routing: vLLM CPU v0.34.0 did not start on
+        # AMD EPYC 7763 runners (docs/evidence/keepalive-race-2026-11-26.md).
+        run: |
+          { lscpu | grep -E '^(Model name|CPU\(s\)):'; echo "ISA: $(grep -o -w -E 'avx512f|amx_tile' /proc/cpuinfo | sort -u | tr '\n' ' ')"; } | tee -a "$GITHUB_STEP_SUMMARY"
+          if grep -q -w avx512f /proc/cpuinfo; then echo "ok=true" >> "$GITHUB_OUTPUT"; else
+            echo "::warning::runner without AVX-512: no measurement on this run; re-run the job"; echo "ok=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Install pinned tools (helm from inference-platform-ci; kind by SHA-256)
+        if: steps.cpu.outputs.ok == 'true'
+        run: |
+          bash ci/install-tools.sh > /dev/null
+          echo "$PWD/.ci-bin" >> "$GITHUB_PATH"
+          curl -fsSLo /tmp/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          echo "$KIND_SHA256  /tmp/kind" | sha256sum -c -
+          sudo install /tmp/kind /usr/local/bin/kind
+
+      - name: Pins into the job environment
+        if: steps.cpu.outputs.ok == 'true'
+        run: grep -hE '^[A-Z_]+=' experiments/prefix-routing/versions.env experiments/tracing/versions.env >> "$GITHUB_ENV"
+
+      - name: Pull the vLLM CPU image from the project's public mirror
+        if: steps.cpu.outputs.ok == 'true'
+        run: |
+          for i in 1 2 3; do docker pull -q "$VLLM_CPU_IMAGE" && break; sleep $((30 * i)); done
+          docker tag "$VLLM_CPU_IMAGE" vllm-cpu-ci:pinned
+
+      - name: Restore the model from the Actions cache
+        if: steps.cpu.outputs.ok == 'true'
+        id: model-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/hf-cache
+          key: hf-qwen2.5-0.5b-instruct-${{ env.MODEL_REVISION }}
+
+      - name: Fetch the model at the pinned commit
+        if: steps.cpu.outputs.ok == 'true' && steps.model-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/hf-cache
+          for i in 1 2 3; do
+            timeout 600 docker run --rm -v "$HOME/hf-cache:/root/.cache/huggingface" \
+              -e HF_HUB_DOWNLOAD_TIMEOUT=30 -e HF_HUB_ETAG_TIMEOUT=15 --entrypoint python3 vllm-cpu-ci:pinned -c \
+              "from huggingface_hub import snapshot_download as s; print(s('$MODEL', revision='$MODEL_REVISION', allow_patterns=['*.json','*.safetensors','*.txt','tokenizer*']))" && exit 0
+            sleep $((30 * i))
+          done
+          exit 1
+
+      - name: kind cluster and Jaeger
+        if: steps.cpu.outputs.ok == 'true'
+        run: |
+          HF_CACHE=$HOME/hf-cache bash experiments/tracing/run.sh up
+          kind load docker-image vllm-cpu-ci:pinned --name "$TRACING_CLUSTER"
+
+      - name: vLLM with tracing
+        if: steps.cpu.outputs.ok == 'true'
+        run: bash experiments/tracing/run.sh backend
+
+      - name: Router with tracing
+        if: steps.cpu.outputs.ok == 'true'
+        run: bash experiments/tracing/run.sh router
+
+      - name: Measure
+        if: steps.cpu.outputs.ok == 'true'
+        run: bash experiments/tracing/run.sh measure
+
+      - name: Report
+        if: always() && steps.cpu.outputs.ok == 'true'
+        run: |
+          bash experiments/tracing/run.sh report || true
+          cat experiments/tracing/results/report.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Cluster state on failure
+        if: failure()
+        timeout-minutes: 3
+        run: |
+          k="kubectl --request-timeout=20s -n bench"
+          $k get pods,svc,deploy,sts -o wide || true
+          $k logs -l app=model --tail=60 || true
+          $k logs deploy/router-epp --all-containers --tail=60 || true
+          $k logs deploy/jaeger --tail=60 || true
+          $k logs client --tail=40 || true
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tracing
+          path: experiments/tracing/results/
+          if-no-files-found: ignore
