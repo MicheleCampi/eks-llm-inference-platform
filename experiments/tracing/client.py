@@ -115,6 +115,13 @@ def join(rec, t):
                                            for r in s.get("references", []))]
         out["epp_ms"] = sum(s["duration"] for s in roots) / 1000
         out["epp_ops"] = sorted({s["operationName"] for s in epp})
+        # Amendment 1: the root EPP span ("request") lasts as long as the
+        # ext_proc stream, i.e. the whole request; the routing decision is
+        # the time of each operation, kept by name (longest instance).
+        ops = {}
+        for s in epp:
+            ops[s["operationName"]] = max(ops.get(s["operationName"], 0), s["duration"] / 1000)
+        out["epp_op_ms"] = ops
     rec["trace"] = out
     return rec
 

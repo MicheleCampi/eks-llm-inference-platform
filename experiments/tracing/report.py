@@ -50,7 +50,7 @@ def main(path):
         return {"queue": t["time_in_queue"], "prefill": t["time_in_model_prefill"],
                 "outside vLLM engine": r["ttft_s"] - t["time_to_first_token"],
                 "vLLM before queue": t["time_to_first_token"] - t["time_in_queue"] - t["time_in_model_prefill"]}
-    out.append("\n| phase | n | client TTFT p50 | queue p50 | prefill p50 | outside engine p50 | Envoy span p50 | EPP p50 |")
+    out.append("\n| phase | n | client TTFT p50 | queue p50 | prefill p50 | outside engine p50 | EPP routing decision p50 | EPP tokenize p50 |")
     out.append("|---|---|---|---|---|---|---|---|")
     for ph in ("low", "burst"):
         rs = [r for r in cons if r["phase"] == ph]
@@ -59,8 +59,8 @@ def main(path):
         ps = [parts(r) for r in rs]
         out.append(f"| {ph} | {len(rs)} | {fmt(p50(rs))} | {fmt(med([p['queue'] for p in ps]))} | "
                    f"{fmt(med([p['prefill'] for p in ps]))} | {fmt(med([p['outside vLLM engine'] for p in ps]), 'ms', 1000)} | "
-                   f"{fmt(med([r['trace'].get('envoy_ms') for r in rs]), 'ms', 1)} | "
-                   f"{fmt(med([r['trace'].get('epp_ms') for r in rs]), 'ms', 1)} |")
+                   f"{fmt(med([r['trace'].get('epp_op_ms', {}).get('request_orchestration') for r in rs]), 'ms', 1)} | "
+                   f"{fmt(med([r['trace'].get('epp_op_ms', {}).get('tokenize') for r in rs]), 'ms', 1)} |")
     burst = sorted([r for r in cons if r["phase"] == "burst"], key=lambda r: -r["ttft_s"])
     top = burst[: max(1, len(burst) // 10)]
     qdom = [r for r in top if max(parts(r), key=parts(r).get) == "queue"]

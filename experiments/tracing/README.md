@@ -68,3 +68,14 @@ the workflow's runner check).
 `.github/workflows/tracing.yml` (pull requests on this directory and on
 demand), or locally: `bash run.sh up && bash run.sh backend && bash run.sh
 router && bash run.sh measure && bash run.sh report`.
+
+## Amendments
+
+**1 (2026-12-12, after run 1, job 150695752585; report only, no hypothesis
+changed).** The EPP's root span (`request`) lasts as long as Envoy's ext_proc
+stream, that is the whole request (run 1: 1.87 s at low load, the same as
+Envoy's span), so "EPP p50" in run 1's table was the request's duration, not
+the router's cost. The table now shows the EPP's routing decision
+(`request_orchestration`) and its tokenization (`tokenize`); the client keeps
+every EPP operation's duration. Run 2 repeats the protocol unchanged
+otherwise.
