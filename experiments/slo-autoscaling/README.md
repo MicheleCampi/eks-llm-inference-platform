@@ -65,8 +65,14 @@ bad by waiting in a queue, which is what a missing replica causes.
 
 Measured in each job before the arms: one replica, through the Gateway,
 Poisson arrivals with lengths from the window, 120 s at each rate of
-1.0, 1.5, 2.0, 2.5, 3.0, 3.5 req/s, stopping at the first rate whose
-requests are less than 99 % good. **C1 = the last rate that held.**
+0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0 req/s, stopping at the first rate
+whose requests are less than 99 % good. **C1 = the last rate that held.**
+
+(The first smoke run, 49890975199, before any measurement, found one
+replica far over capacity at 2.0 req/s: 10 % good, TTFT p50 5.7 s; a batch
+of 4 at up to 100 ms per token over ~24 output tokens serves about
+1.5 req/s at most. The ladder above replaces 1.0-3.5 in steps of 0.5,
+which would have measured C1 to a step of 50 %. Nothing else changed.)
 
 ### Load (fixed)
 
@@ -77,8 +83,8 @@ minute-to-minute changes at their real speed, with lengths divided by 8 as in
 step 7 (`profile.py`). The first 5 minutes are a warm-up and not counted; the
 measured window is minutes 5 to 45. Arrivals are thinned with one seeded
 probability for the whole window, chosen so that the busiest measured minute
-offers **3 x C1**. With C1 = 2 req/s this is ~10,200 measured requests, from
-~2.7 to 6 req/s (2.2x between the quietest and the busiest minute).
+offers **3 x C1**. With C1 = 1 req/s this is ~5,100 measured requests, from
+~1.4 to 3 req/s (2.2x between the quietest and the busiest minute).
 
 ## Arms
 

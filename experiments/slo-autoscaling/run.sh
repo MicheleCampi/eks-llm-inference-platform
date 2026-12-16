@@ -35,7 +35,7 @@ T=1.0; P=0.15                   # SLO: TTFT and TPOT, seconds
 COLD_START_S=${COLD_START_S:-90}
 # The smoke job (CI) shortens these through the environment; the
 # measurement never sets them.
-RATES=${RATES:-"1.0 1.5 2.0 2.5 3.0 3.5"} # C1 ladder, req/s, one replica
+RATES=${RATES:-"0.5 0.75 1.0 1.25 1.5 1.75 2.0"} # C1 ladder, req/s, one replica
 LADDER_S=${LADDER_S:-120}
 SEED=20261216
 FIXED_REPLICAS=4                # = maxReplicaCount: the pool sized for the peak
