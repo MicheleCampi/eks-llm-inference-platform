@@ -1,13 +1,14 @@
 # ADR 0005: From the standalone router to Gateway API + InferencePool
 
-- Status: proposed (2026-12-16, ROADMAP R1, platform-notes D-0220/D-0222);
-  accepted when the evidence of `experiments/inference-gateway` is merged
-  with H1, H2, H3 and H5 holding
-- Evidence: [inference-gateway-2026-12-16](../evidence/inference-gateway-2026-12-16.md).
-  Run 1: H1, H3-H7 hold, H2 refuted on its 2x-Service leg (1.96x; parity with
-  standalone held, 0.042). Run 2 (replication + amendment 1): all hold, H2
-  0.003 and 2.09x, and 0 of 2400 requests bypassed the EPP. Acceptance with
-  H2 refuted once is Michele's decision (README, amendment 1)
+- Status: **accepted** (2026-12-16, Michele, platform-notes D-0223), proposed
+  the same day (ROADMAP R1, D-0220/D-0222)
+- Evidence: [inference-gateway-2026-12-16](../evidence/inference-gateway-2026-12-16.md),
+  three runs. Run 1: H1, H3-H7 hold, H2 refuted on its 2x-Service leg (1.96x;
+  parity with standalone held, 0.042). Runs 2 and 3 (amendment 1): all hold,
+  H2 0.003 / 2.09x and 0.013 / 2.04x, 0 of 4800 requests bypassed the EPP.
+  The pre-registered rule asked for H1, H2, H3, H5 holding; with H2 refuted
+  once and replicated twice, acceptance was Michele's decision (README,
+  amendment 1), recorded as such
 - Relates to: [ADR 0002](0002-own-operator-or-kserve.md) (own operator, llm-d
   as the router), [ADR 0003](0003-canary-rollout-tool.md) (canary split
   "needs the Gateway API plugin of Argo Rollouts or the llm-d router")
@@ -65,7 +66,7 @@ the `gke-l7-regional-external-managed` class): the same `InferencePool` and `HTT
 `provider.name: gke` (it adds the health check and backend policy). Nothing
 to run there.
 
-## Decision (proposed)
+## Decision
 
 1. **Gateway API + InferencePool** for every served model: the
    `llm-d-router-gateway` chart (same EPP image and plugin configuration as

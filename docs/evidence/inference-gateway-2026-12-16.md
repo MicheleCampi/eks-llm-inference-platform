@@ -6,12 +6,13 @@ Workflow: `.github/workflows/inference-gateway.yml`. Decision it informs:
 [ADR 0005](../adr/0005-gateway-api-inference-pool.md). Cost: 0 (GitHub-hosted
 runners, no cloud resources).
 
-Two complete runs, each on its own runner:
+Three complete runs, each on its own runner:
 
 | Run | Commit | Runner CPU | Note |
 |---|---|---|---|
 | [49732671548](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/runs/49732671548) | 3fad47c | Intel Xeon 6975P-C, 4 CPUs, 15.3 GiB | protocol as pre-registered |
 | [49738677429](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/runs/49738677429) | 81cc649 | AMD EPYC 9V74, 4 CPUs, 15.6 GiB | + amendment 1 (D1 arm, data-plane digest); replication |
+| [49745027643](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/runs/49745027643) | 7716abc | Intel Xeon 6975P-C, 4 CPUs, 15.3 GiB | same code as run 2 (triggered by a docs push); second replication |
 
 Both: kind v0.33.0, Kubernetes v1.37.0, Gateway API v1.7.0 (standard
 channel), GAIE v1.6.2 CRDs, agentgateway v1.8.1, llm-d-router v1.1.0 (both
@@ -24,6 +25,13 @@ the same check with another signer identity was refused. What ran: controller
 did not record it, fixed by amendment 1).
 
 ## Verdicts
+
+Run 3 (second replication): every hypothesis **holds** (H1 15 installs 0-1 s;
+H2 0.638 vs 0.651, diff 0.013, 2.04x; H3 0 of 2400, max/min 1.10; H4 +1.2 ms
+p50, +2.4 ms p99; H5, H6 as in runs 1-2, FailClose 2-3 of 360-361 served in
+the window; H7 200 + 200; D1 0 of 2400, hit rate 0.639, 0.639, 0.645).
+Service 0.305, 0.313, 0.325; standalone 0.651, 0.645, 0.658; gateway 0.654,
+0.622, 0.638. The tables below are runs 1 and 2.
 
 | # | Hypothesis | Run 1 | Run 2 (replication) |
 |---|---|---|---|
