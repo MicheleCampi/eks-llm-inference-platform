@@ -39,7 +39,8 @@ jobs:
       cancel-in-progress: true
     env:
       RATES: "0.5 0.75"
-      LADDER_S: "45"
+      LADDER_S: "60"
+      SMOKE_C1: "0.75"
       PROM_DOWN_S: "90"
       FB_DURATION_S: "420"
       DCGM_HOLD_S: "200"

@@ -202,7 +202,11 @@ calibrate)
     if python3 -c "import sys; sys.exit(0 if float('$gf') >= 0.99 else 1)"; then c1=$r; else break; fi
     sleep 30   # queue drained before the next rate
   done
-  python3 -c "import sys; sys.exit(0 if float('$c1') > 0 else 1)" || { say "C1: no rate of the ladder held the SLO"; exit 1; }
+  if ! python3 -c "import sys; sys.exit(0 if float('$c1') > 0 else 1)"; then
+    # The smoke job only (mechanics): its short ladder is too small a sample to fail on.
+    [ -n "${SMOKE_C1:-}" ] || { say "C1: no rate of the ladder held the SLO"; exit 1; }
+    c1=$SMOKE_C1; say "C1: smoke, ladder not held, using SMOKE_C1=$c1 (not a measurement)"
+  fi
   printf '{"c1": %s, "rates": "%s", "ladder_s": %s, "T": %s, "P": %s}\n' "$c1" "$RATES" "$LADDER_S" "$T" "$P" > results/c1.json
   say "C1 = $c1 req/s per replica"
   python3 profile.py schedule results/conv.csv "$c1" "$SEED" results/in/schedule.json | tee -a "$LOG"

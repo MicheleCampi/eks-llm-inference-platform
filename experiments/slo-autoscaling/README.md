@@ -44,7 +44,7 @@ in `versions.env` and `manifests/`:
 
 The simulator stands in for vLLM, with fixed flags (`manifests/model.yaml`):
 4 sequences in a batch (`--max-num-seqs 4`), more wait in its queue;
-prefill 20 ms + 1 ms per prompt token; 50 ms per output token; both grow
+prefill 20 ms + 0.2 ms per prompt token (as in ../prefix-routing); 50 ms per output token; both grow
 linearly with the batch up to 2x at 4 running requests
 (`--time-factor-under-load 2`). It exports vLLM's gauges
 (`vllm:num_requests_running`, `vllm:num_requests_waiting`).
@@ -72,7 +72,12 @@ whose requests are less than 99 % good. **C1 = the last rate that held.**
 replica far over capacity at 2.0 req/s: 10 % good, TTFT p50 5.7 s; a batch
 of 4 at up to 100 ms per token over ~24 output tokens serves about
 1.5 req/s at most. The ladder above replaces 1.0-3.5 in steps of 0.5,
-which would have measured C1 to a step of 50 %. Nothing else changed.)
+which would have measured C1 to a step of 50 %. The second smoke run,
+49892486752, found one request of 21 bad at 0.5 req/s with TTFT 1.49 s: at
+1 ms per prompt token the trace's longest prompts (up to ~2000 tokens after
+the divisor) breach the 1 s TTFT on their own, so the SLO would have
+measured prompt length, not queueing. Prefill per token is now 0.2 ms, the
+value of ../prefix-routing. Nothing else changed; no measurement had run.)
 
 ### Load (fixed)
 

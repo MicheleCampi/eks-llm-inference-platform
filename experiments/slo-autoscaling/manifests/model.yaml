@@ -46,14 +46,14 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
           # Fixed in README.md ("Model server"): 4 sequences in a batch, more
-          # wait in the queue; prefill 20 ms + 1 ms per prompt token; 50 ms
+          # wait in the queue; prefill 20 ms + 0.2 ms per prompt token; 50 ms
           # per output token; both times grow linearly with the batch up to
           # 2x at 4 running requests (--time-factor-under-load). The KV cache
           # (900 blocks of 16 = 14400 tokens) holds 4 requests of the
           # longest length the schedule sends (2048), so it never refuses.
           args: [--model, sim-qwen2.5-0.5b, --port, "8000", --enable-kvcache, --kv-cache-size, "900",
                  --block-size, "16", --max-num-seqs, "4", --max-model-len, "4096",
-                 --prefill-overhead, 20ms, --prefill-time-per-token, 1ms, --inter-token-latency, 50ms,
+                 --prefill-overhead, 20ms, --prefill-time-per-token, 200us, --inter-token-latency, 50ms,
                  --time-factor-under-load, "2.0"]
           env:
             - name: POD_NAME
