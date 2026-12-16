@@ -1,0 +1,42 @@
+# One Gateway for every model pool, implemented by agentgateway (ADR 0005).
+# The GatewayClass "agentgateway" is created by the agentgateway chart.
+# AgentgatewayParameters pins the data-plane image by digest (run.sh fills
+# the __PLACEHOLDERS__ from versions.env), sizes it for a 4-core kind node and
+# makes its Service ClusterIP: kind has no load balancer, and the clients
+# (loadgen, probe) are in the cluster. On EKS the same Gateway gets an NLB
+# from the AWS Load Balancer Controller instead (ADR 0005, consequences).
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayParameters
+metadata:
+  name: inference-gateway
+spec:
+  image:
+    registry: __AGW_REGISTRY__
+    repository: __AGW_REPOSITORY__
+    tag: __AGW_VERSION__
+    digest: __AGW_PROXY_DIGEST__
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}
+  service:
+    spec:
+      type: ClusterIP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: inference-gateway
+spec:
+  gatewayClassName: agentgateway
+  infrastructure:
+    parametersRef:
+      group: agentgateway.dev
+      kind: AgentgatewayParameters
+      name: inference-gateway
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Same

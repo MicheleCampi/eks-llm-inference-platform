@@ -1,0 +1,11 @@
+# Pool B (H7): a second InferencePool and EPP for the pods labelled
+# app=model-b, attached to the same Gateway by an HTTPRoute that matches
+# X-Gateway-Base-Model-Name: sim-b. Requests without the header keep going
+# to pool A (its route has no header match; Gateway API gives precedence to
+# the rule with more header matches).
+router:
+  modelServers:
+    matchLabels:
+      app: model-b
+httpRoute:
+  baseModel: sim-b
