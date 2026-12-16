@@ -1,0 +1,136 @@
+name: inference-gateway
+
+# Gateway API + InferencePool (llm-d-router gateway mode behind agentgateway)
+# against the standalone router, on kind, on a GitHub-hosted runner: zero
+# cloud cost. Protocol and hypotheses in experiments/inference-gateway/README.md,
+# results in docs/evidence/, decision in docs/adr/0005. Runs when the
+# experiment changes and on demand; it measures, it does not gate.
+
+on:
+  pull_request:
+    paths:
+      - experiments/inference-gateway/**
+      - .github/workflows/inference-gateway.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: inference-gateway-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KIND_VERSION: v0.33.0
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+
+jobs:
+  run:
+    name: gateway vs standalone (simulator)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned tools (helm from inference-platform-ci; kind by SHA-256)
+        run: |
+          bash ci/install-tools.sh > /dev/null
+          echo "$PWD/.ci-bin" >> "$GITHUB_PATH"
+          curl -fsSLo /tmp/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          echo "$KIND_SHA256  /tmp/kind" | sha256sum -c -
+          sudo install /tmp/kind /usr/local/bin/kind
+          "$PWD/.ci-bin/helm" version --short; kind version; kubectl version --client | head -1
+
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+
+      - name: agentgateway images signed by agentgateway's own release workflow (and by no one else)
+        # The Gateway is the one new third-party component on the data path:
+        # its two images are checked against the pinned digests before kind
+        # pulls them. A signer other than agentgateway's workflows is refused.
+        run: |
+          . experiments/inference-gateway/versions.env
+          for img in "$AGW_CONTROLLER_IMAGE@$AGW_CONTROLLER_DIGEST" "$AGW_PROXY_IMAGE@$AGW_PROXY_DIGEST"; do
+            cosign verify "$img" \
+              --certificate-identity-regexp '^https://github\.com/agentgateway/agentgateway/\.github/workflows/' \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              | python3 -c 'import json,sys; c=json.load(sys.stdin)[0]["optional"]; print("verified:", sys.argv[1], "signed by", c.get("Subject"), "at", c.get("githubWorkflowRef", c.get("1.3.6.1.4.1.57264.1.6")))' "$img" \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+            if cosign verify "$img" --certificate-identity-regexp '^https://github\.com/MicheleCampi/' \
+                 --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null 2>&1; then
+              echo "::error::$img verified for a signer it should not have"; exit 1
+            fi
+          done
+
+      - name: kind cluster
+        run: bash experiments/inference-gateway/run.sh up
+
+      - name: Gateway API and Inference Extension CRDs, agentgateway, the Gateway (H1)
+        run: bash experiments/inference-gateway/run.sh gateway
+
+      - name: Model servers (simulator pools A and B)
+        run: bash experiments/inference-gateway/run.sh backend
+
+      # Three repetitions, the order of the arms rotated each time, so a
+      # drift of the runner during the job does not favour one arm.
+      - name: Repetition 1 (service, standalone, gateway)
+        run: for a in service standalone gateway; do bash experiments/inference-gateway/run.sh arm $a 1; done
+      - name: Repetition 2 (gateway, service, standalone)
+        run: for a in gateway service standalone; do bash experiments/inference-gateway/run.sh arm $a 2; done
+      - name: Repetition 3 (standalone, gateway, service)
+        run: for a in standalone gateway service; do bash experiments/inference-gateway/run.sh arm $a 3; done
+
+      - name: Amendment 1, D1 (gateway arm with FailClose; README)
+        run: |
+          bash experiments/inference-gateway/run.sh arm gateway-failclose 1
+          bash experiments/inference-gateway/run.sh arm gateway-failclose 2
+          bash experiments/inference-gateway/run.sh arm gateway-failclose 3
+
+      - name: Hop latency, one request at a time (H4)
+        run: for a in service standalone gateway; do bash experiments/inference-gateway/run.sh latency $a; done
+
+      - name: EPP outage drills (H5, H6)
+        run: |
+          for rep in 1 2 3; do
+            bash experiments/inference-gateway/run.sh drill gateway failopen $rep
+            bash experiments/inference-gateway/run.sh drill gateway failclose $rep
+            bash experiments/inference-gateway/run.sh drill standalone failopen $rep
+          done
+
+      - name: Two pools behind one Gateway (H7)
+        run: bash experiments/inference-gateway/run.sh pools
+
+      - name: Report
+        if: always()
+        run: |
+          bash experiments/inference-gateway/run.sh report || true
+          cat experiments/inference-gateway/results/report.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Cluster state on failure
+        if: failure()
+        timeout-minutes: 3
+        run: |
+          k="kubectl --request-timeout=20s"
+          $k get gatewayclass,gateway,httproute,inferencepool -A -o yaml || true
+          $k -n bench get pods,svc,deploy -o wide || true
+          $k -n bench describe pods || true
+          $k -n agentgateway-system logs deploy/agentgateway --tail=120 || true
+          $k -n bench logs -l gateway.networking.k8s.io/gateway-name=inference-gateway --tail=120 || true
+          $k -n bench logs deploy/pool-a-epp --tail=80 || true
+          $k -n bench get events --sort-by=.lastTimestamp || true
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: inference-gateway
+          path: |
+            experiments/inference-gateway/results/*.jsonl
+            experiments/inference-gateway/results/*.events
+            experiments/inference-gateway/results/*.log
+            experiments/inference-gateway/results/*.txt
+            experiments/inference-gateway/results/status-*.yaml
+            experiments/inference-gateway/results/gatewayclass.yaml
+            experiments/inference-gateway/results/report.md
+          if-no-files-found: ignore

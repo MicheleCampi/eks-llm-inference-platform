@@ -1,0 +1,27 @@
+# llm-d-router-gateway (ROUTER_VERSION): the same EPP as the standalone arm
+# (image, resources, the chart's default plugins: queue 2, kv-cache 2,
+# prefix-cache 3), but no proxy of its own. The chart creates the
+# InferencePool (inference.networking.k8s.io/v1, selector app=model, port
+# 8000, failureMode FailOpen by default) and an HTTPRoute from the Gateway
+# "inference-gateway" to that pool. provider "none": the Gateway is any
+# conformant implementation (agentgateway here); "gke" on GKE.
+router:
+  modelServers:
+    matchLabels:
+      app: model
+  epp:
+    image:
+      registry: ghcr.io/llm-d
+      repository: llm-d-router-endpoint-picker
+      pullPolicy: IfNotPresent
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        memory: 1Gi
+provider:
+  name: none
+httpRoute:
+  create: true
+  inferenceGatewayName: inference-gateway

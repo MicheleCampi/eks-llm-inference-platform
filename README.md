@@ -498,6 +498,16 @@ Known and accepted for this project; each would be closed before production.
   ([evidence](docs/evidence/prefix-routing-2026-11-23.md)). On EKS across
   two zones (live A-025): hit 0.84 against 0.52, TTFT p50 0.43 s against
   1.43 s ([evidence](docs/evidence/live-a025-2026-11-25.md)).
+- Gateway API + InferencePool, on kind at zero cost (ADR 0005, proposed):
+  the same llm-d EPP behind agentgateway v1.8.1 (Gateway API v1.7.0, GAIE
+  v1.6.2, signatures checked) routes like the standalone router (prefix hit
+  0.62-0.67 against 0.63-0.69, two runs), adds 1.1 ms at p50 like the
+  sidecar, serves every request through a 72 s EPP outage in FailOpen and
+  refuses them all in FailClose, and routes two model pools on one Gateway
+  without a miss. Run 1 refuted the 2x-over-Service leg of H2 (1.96x), run 2
+  held it (2.09x)
+  ([evidence](docs/evidence/inference-gateway-2026-12-16.md),
+  [ADR 0005](docs/adr/0005-gateway-api-inference-pool.md)).
 - SLO under a replayed public Azure LLM trace (2023, conv and code, 20
   minutes around the busiest minute), on kind at zero cost: at 60 % of
   measured capacity the bursts break a 99 % SLO in every arm, half of the
