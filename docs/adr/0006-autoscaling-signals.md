@@ -1,0 +1,78 @@
+# ADR 0006: What scales the model pool, and what it does when blind
+
+- Status: **proposed** (2026-12-16, ROADMAP R2, platform-notes D-0220);
+  decided after the run of
+  [experiments/slo-autoscaling](../../experiments/slo-autoscaling/README.md)
+- Evidence: `docs/evidence/slo-autoscaling-<date>.md` (to be written from
+  the run; hypotheses H1-H7 fixed before it)
+- Relates to: [ADR 0005](0005-gateway-api-inference-pool.md) (the pool is an
+  InferencePool behind a Gateway: a Ready replica joins it with no change),
+  step 6b (platform-notes D-0183: requests in flight at the measured
+  capacity, not Little's law), live A-033 (gke: DCGM on a real L4, 101 s from
+  apply to Ready)
+
+## Context
+
+The reference architecture (D-0220) puts the model pool in a loop: an
+autoscaler that adds GPU replicas when the SLO is at risk and removes them
+when it is not. Candidate signals, all available on the platform today:
+
+1. **The model servers' own load**: vLLM's `num_requests_running` and
+   `num_requests_waiting` per pod (the signal of step 6b and of the
+   operator's KEDA example).
+2. **The EPP's pool view**: `llm_d_epp_average_queue_size`,
+   `_running_requests`, `_kv_cache_utilization` (averages of the same pod
+   gauges, one scrape target per pool).
+3. **The SLO itself**: TTFT percentiles from vLLM's histogram.
+4. **The GPU**: DCGM's `DCGM_FI_DEV_GPU_UTIL` and memory fields from
+   dcgm-exporter (A-033).
+
+and one question every loop must answer: what to do when the signal cannot
+be read.
+
+## Decision (proposed; the run decides)
+
+- **Scale on requests in flight per replica** (1), KEDA `prometheus`
+  trigger, `AverageValue` target **0.75 x the engine's batch**
+  (`--max-num-seqs`), 1-minute average; HPA scale-up at once, scale-down
+  after 300 s; a **replica cap** (`maxReplicaCount`) equal to the pool sized
+  for the peak, so the loop never spends more than the static pool would.
+- **When blind, hold the cap**: KEDA `fallback` after 3 failed reads
+  holds `maxReplicaCount` replicas. Missing the SLO costs more than a few
+  minutes of extra GPUs; the burn-rate alerts of the soak still fire.
+- **Not on latency** (3): a latency trigger reacts after the SLO is already
+  being missed, and on the simulator used on kind it cannot even see
+  queueing (its TTFT histogram starts after the queue). Latency stays the
+  SLO and the alert, not the control signal.
+- **DCGM as a path, not yet a trigger** (4): the GPU signal reaches the loop
+  with the pod mapping (H7), so it can be added as a second trigger, but
+  whether GPU utilisation says anything about capacity for vLLM, which
+  keeps the GPU busy at any batch and reserves 90 % of its memory at start,
+  is measured on a real L4 (R4) before it is used.
+- **EPP signals (2) recorded, not used**: the same information, averaged;
+  worth switching to when the number of model pods makes per-pod scraping
+  costly.
+
+## Consequences
+
+- One `ScaledObject` per pool next to its InferencePool; the pool needs no
+  change when a replica is added (selector) or removed (EPP drops it when it
+  is no longer Ready).
+- A replica takes its cold start (90 s simulated, 101 s on an L4) before it
+  helps: the target leaves a quarter of the batch as headroom for that time.
+- With fallback, an outage of Prometheus costs up to the static pool for its
+  length, never an SLO miss caused by a frozen count.
+- On EKS the same ScaledObject targets the operator's `FleetService` scale
+  subresource (step 6b), with Karpenter adding node time to the cold start:
+  that number is not in this ADR.
+
+## Alternatives considered
+
+- **Fixed pool sized for the peak**: simplest, no blind spot; the `fixed`
+  arm is its cost (H3).
+- **HPA on CPU or memory**: meaningless for a GPU server whose CPU is idle
+  and whose memory is reserved at start.
+- **Knative/KPA concurrency autoscaling**: needs Knative Serving's activator
+  in the data path; the EPP already owns the data path (ADR 0005).
+- **Scale to zero**: a 90-101 s cold start makes the first request after
+  idle miss any interactive SLO; out of scope, minimum 1.

@@ -1,0 +1,77 @@
+# The model servers of the loop: llm-d-inference-sim standing in for vLLM,
+# selected by the InferencePool of ../inference-gateway (label app=model,
+# port 8000). Capacity per replica is set by the simulator's own flags below
+# and measured in the job (README, "C1"). run.sh fills SIM_IMAGE,
+# INIT_IMAGE and COLD_START_S.
+#
+# Cold start: a new replica waits COLD_START_S in an init container before
+# the server starts, so a scale-up costs what it costs on a GPU (README:
+# 90 s, from the 101 s apply-to-Ready of live A-033 session 2 on one L4).
+# Without it the simulator is Ready in ~2 s and no autoscaler can be late.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: model
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: model
+  template:
+    metadata:
+      labels:
+        app: model
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile: {type: RuntimeDefault}
+      terminationGracePeriodSeconds: 30
+      initContainers:
+        - name: cold-start
+          image: INIT_IMAGE
+          command: ["python3", "-c", "import time; time.sleep(COLD_START_S)"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+      containers:
+        - name: sim
+          image: SIM_IMAGE
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          # Fixed in README.md ("Model server"): 4 sequences in a batch, more
+          # wait in the queue; prefill 20 ms + 1 ms per prompt token; 50 ms
+          # per output token; both times grow linearly with the batch up to
+          # 2x at 4 running requests (--time-factor-under-load). The KV cache
+          # (900 blocks of 16 = 14400 tokens) holds 4 requests of the
+          # longest length the schedule sends (2048), so it never refuses.
+          args: [--model, sim-qwen2.5-0.5b, --port, "8000", --enable-kvcache, --kv-cache-size, "900",
+                 --block-size, "16", --max-num-seqs, "4", --max-model-len, "4096",
+                 --prefill-overhead, 20ms, --prefill-time-per-token, 1ms, --inter-token-latency, 50ms,
+                 --time-factor-under-load, "2.0"]
+          env:
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - name: POD_IP
+              valueFrom: {fieldRef: {fieldPath: status.podIP}}
+          ports:
+            - {name: http, containerPort: 8000}
+          readinessProbe:
+            httpGet: {path: /health/ready, port: 8000}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
