@@ -36,7 +36,7 @@ COLD_START_S=${COLD_START_S:-90}
 # The smoke job (CI) shortens these through the environment; the
 # measurement never sets them.
 RATES=${RATES:-"0.5 0.75 1.0 1.25 1.5 1.75 2.0"} # C1 ladder, req/s, one replica
-LADDER_S=${LADDER_S:-120}
+LADDER_S=${LADDER_S:-240}
 SEED=20261216
 FIXED_REPLICAS=4                # = maxReplicaCount: the pool sized for the peak
 FALLBACK_LOAD_X=1.5             # fallback drill load, x C1
@@ -138,6 +138,12 @@ replay_wait() {  # NAME OUT
   done
   k logs "$name" > "$out"
   [ "$(k get pod "$name" -o jsonpath='{.status.phase}')" = Succeeded ] || { tail -20 "$out"; exit 1; }
+  # The bad requests, in the log (artifacts are not always readable).
+  python3 -c 'import json,sys
+bad = [json.loads(l)["req"] for l in open(sys.argv[1]) if l.startswith("{\"req")]
+bad = [r for r in bad if not r.get("good")]
+for r in bad[:40]:
+    print("bad:", json.dumps({k: r.get(k) for k in ("i", "offset", "code", "ttft", "tpot", "context", "generated", "error")}))' "$out" | tee -a "$LOG"
   grep '"summary"' "$out" | python3 -c 'import json,sys; s=json.load(sys.stdin)["summary"]; print(json.dumps({k: s[k] for k in ("arm","requests","good","good_fraction","ttft_p50","ttft_p99","tpot_p95","failures")}))' | tee -a "$LOG"
 }
 sampler_start() { python3 sampler.py "results/$1.samples.jsonl" & echo $! > "results/$1.sampler.pid"; }
@@ -194,6 +200,11 @@ calibrate)
   # every lower rate included. Then the schedule from C1.
   pool 1
   url=$(gateway_url); c1=0
+  # 20 requests one at a time, not counted: the first requests through a new
+  # pool (connections, the EPP's first scrape) are not the replica's capacity.
+  replay_start warm --arm calib-warmup --url "$url" --model sim-qwen2.5-0.5b --lengths /in/lengths.json \
+    --closed 20 --ttft-slo "$T" --tpot-slo "$P" --seed "$SEED"
+  replay_wait warm results/calib-warmup.jsonl
   for r in $RATES; do
     replay_start calib --arm "calib-$r" --url "$url" --model sim-qwen2.5-0.5b --lengths /in/lengths.json \
       --poisson "$r" --duration "$LADDER_S" --ttft-slo "$T" --tpot-slo "$P" --seed "$SEED"

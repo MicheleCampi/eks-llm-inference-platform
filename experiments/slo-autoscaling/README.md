@@ -64,7 +64,8 @@ bad by waiting in a queue, which is what a missing replica causes.
 ### C1, the capacity of one replica (rule fixed here)
 
 Measured in each job before the arms: one replica, through the Gateway,
-Poisson arrivals with lengths from the window, 120 s at each rate of
+after 20 requests sent one at a time and not counted, Poisson arrivals with
+lengths from the window, 240 s at each rate of
 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0 req/s, stopping at the first rate
 whose requests are less than 99 % good. **C1 = the last rate that held.**
 
@@ -77,7 +78,11 @@ which would have measured C1 to a step of 50 %. The second smoke run,
 1 ms per prompt token the trace's longest prompts (up to ~2000 tokens after
 the divisor) breach the 1 s TTFT on their own, so the SLO would have
 measured prompt length, not queueing. Prefill per token is now 0.2 ms, the
-value of ../prefix-routing. Nothing else changed; no measurement had run.)
+value of ../prefix-routing. The third smoke run, 49894444744, still had 1
+bad request of 30 at 0.5 req/s (TTFT 1.21 s, p50 0.05 s): with ~60
+requests per rate one outlier fails the 99 % rule, so each rate now lasts
+240 s and 20 uncounted requests warm the new pool first. Nothing else
+changed; no measurement had run.)
 
 ### Load (fixed)
 
