@@ -3,6 +3,11 @@
 - Status: proposed (2026-12-16, ROADMAP R1, platform-notes D-0220/D-0222);
   accepted when the evidence of `experiments/inference-gateway` is merged
   with H1, H2, H3 and H5 holding
+- Evidence: [inference-gateway-2026-12-16](../evidence/inference-gateway-2026-12-16.md).
+  Run 1: H1, H3-H7 hold, H2 refuted on its 2x-Service leg (1.96x; parity with
+  standalone held, 0.042). Run 2 (replication + amendment 1): all hold, H2
+  0.003 and 2.09x, and 0 of 2400 requests bypassed the EPP. Acceptance with
+  H2 refuted once is Michele's decision (README, amendment 1)
 - Relates to: [ADR 0002](0002-own-operator-or-kserve.md) (own operator, llm-d
   as the router), [ADR 0003](0003-canary-rollout-tool.md) (canary split
   "needs the Gateway API plugin of Argo Rollouts or the llm-d router")
@@ -75,8 +80,12 @@ to run there.
    `gatewayClassName` and the chart's `provider` differ.
 3. **failureMode per pool, FailOpen by default.** FailClose where routing to
    an arbitrary replica is wrong, not just slower: LoRA adapters loaded on
-   some replicas only, prefill/decode disaggregation. What each mode does on
-   an EPP outage is measured (H5, H6), not assumed.
+   some replicas only, prefill/decode disaggregation; and **only with the
+   EPP in high availability**. Measured (H5, H6): in FailOpen a 72 s EPP
+   outage served every request; in FailClose it refused every request for
+   the whole 72 s, because the EPP stops answering as soon as it begins its
+   ~36 s graceful shutdown, and the chart's EPP uses `Recreate`: with one
+   replica, every EPP rollout would be an outage of the pool.
 4. **Standard channel only** of Gateway API: no experimental CRDs in the
    clusters.
 
@@ -92,6 +101,8 @@ to run there.
   the proxy image by digest, size it and make its Service ClusterIP. On EKS
   the Gateway's Service is a LoadBalancer reconciled by the AWS Load Balancer
   Controller (NLB), not a ClusterIP.
+- **Alerting**: in FailClose agentgateway answers `500 external processing
+  failed`, not 503; pool alerts count every 5xx.
 - **EPP channel**: the Gateway calls the EPP over TLS without verifying its
   certificate, as GAIE specifies for `endpointPickerRef` (agentgateway
   hard-codes it). The control is a NetworkPolicy allowing only the Gateway's
