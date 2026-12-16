@@ -118,3 +118,27 @@ bash experiments/inference-gateway/run.sh down
 
 In CI: `.github/workflows/inference-gateway.yml` (on pull requests that
 touch the experiment, and on demand).
+
+## Amendment 1 (2026-12-16, after run 49732671548, before any other run)
+
+Run 49732671548 refuted H2 on its second leg: the gateway arm's median hit
+rate was 1.96x the Service's (threshold 2x), while the parity leg held
+(|0.628 - 0.670| = 0.042 <= 0.08). **That verdict stands**; nothing above is
+changed. Two additions, written before the next run:
+
+- **D1, diagnostic.** With `failureMode: FailOpen` a request the EPP does not
+  schedule in time (ext-proc error or timeout) is still served, by the
+  Gateway's own pick, without any error: a silent loss of prefix affinity
+  would look exactly like a lower hit rate. A fourth arm,
+  `gateway-failclose` (same as `gateway`, pool in FailClose), runs 3 times
+  right after the three repetitions; each of its failed requests is one the EPP did not
+  schedule. Reading: 0 failures there means the EPP scheduled every request
+  and the gap is routing noise between runs; any failure means FailOpen was
+  hiding EPP misses at concurrency 16 and the ADR must say so.
+- **Replication.** The next run repeats the whole protocol unchanged; its
+  verdicts are reported beside those of run 49732671548 as a replication,
+  not in place of them. The ADR's acceptance rule (H1, H2, H3, H5 holding)
+  is unchanged: with H2 refuted once, the ADR stays proposed whatever the
+  replication shows, and the decision goes to Michele with both runs.
+- Also recorded from now on: the Gateway's data-plane image by digest
+  (run 49732671548 recorded only the controller's).

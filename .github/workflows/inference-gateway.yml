@@ -81,6 +81,12 @@ jobs:
       - name: Repetition 3 (standalone, gateway, service)
         run: for a in standalone gateway service; do bash experiments/inference-gateway/run.sh arm $a 3; done
 
+      - name: Amendment 1, D1 (gateway arm with FailClose; README)
+        run: |
+          bash experiments/inference-gateway/run.sh arm gateway-failclose 1
+          bash experiments/inference-gateway/run.sh arm gateway-failclose 2
+          bash experiments/inference-gateway/run.sh arm gateway-failclose 3
+
       - name: Hop latency, one request at a time (H4)
         run: for a in service standalone gateway; do bash experiments/inference-gateway/run.sh latency $a; done
 

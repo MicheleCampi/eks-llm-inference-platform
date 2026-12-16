@@ -43,7 +43,7 @@ for f, s in summaries("arm-*.jsonl"):
 if arms:
     p("\n| arm | runs | requests ok/total | prefix hit rate per run | TTFT p50 s (median) | requests per replica (each run) |")
     p("|---|---|---|---|---|---|")
-    for arm in ("service", "standalone", "gateway"):
+    for arm in ("service", "standalone", "gateway", "gateway-failclose"):
         ss = arms.get(arm, [])
         if not ss:
             continue
@@ -63,6 +63,13 @@ if arms:
         ratios = [max(v["success"] for v in s["per_pod"].values()) / max(1, min(v["success"] for v in s["per_pod"].values())) for s in g]
         p(f"H3 gateway: {failed} failed of {sum(s['requests'] for s in g)}; max/min requests per replica "
           f"{max(ratios):.2f} (threshold 2): {verdict(failed == 0 and max(ratios) <= 2)}")
+
+    if "gateway-failclose" in arms and "service" in arms:
+        fc = arms["gateway-failclose"]
+        hfc = med([s["hit_rate"] for s in fc])
+        p(f"D1 (amendment 1): gateway with FailClose: {sum(s['failed'] for s in fc)} failed of {sum(s['requests'] for s in fc)} "
+          f"(a failure = a request the EPP did not schedule, which FailOpen would have routed blind); hit rate {hfc:.3f}, "
+          f"{hfc / med([s['hit_rate'] for s in arms['service']]):.2f}x service (descriptive)")
 
 # H4: latency of one request at a time
 lat = {s["arm"]: s for _, s in summaries("latency-*.jsonl")}

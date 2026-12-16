@@ -8,6 +8,7 @@
 #   bash run.sh gateway                Gateway API + InferencePool CRDs, agentgateway, the Gateway (H1)
 #   bash run.sh backend                simulators: pool A (4 replicas), pool B (2)
 #   bash run.sh arm ARM REP            loadgen run (H2, H3); ARM = service | standalone | gateway
+#                                      | gateway-failclose (amendment 1, D1)
 #   bash run.sh latency ARM            one request at a time (H4); ARM = service | standalone | gateway
 #   bash run.sh drill ARM MODE REP     EPP down for 30 s under a steady probe (H5, H6);
 #                                      ARM = standalone | gateway, MODE = failopen | failclose
@@ -238,17 +239,23 @@ backend)
   say "pool A: $(ready_targets app=model); pool B: $(ready_targets app=model-b)"
   ;;
 arm)
-  arm=${2:?arm: service | standalone | gateway}; rep=${3:-1}
+  arm=${2:?arm: service | standalone | gateway | gateway-failclose}; rep=${3:-1}
   reset_backend
   uninstall_routers
-  url=$(install_router "$arm")
+  if [ "$arm" = gateway-failclose ]; then url=$(install_router gateway failclose); else url=$(install_router "$arm"); fi
   [ "$arm" = service ] || sleep 15  # EPP discovers the pods and scrapes their metrics at least once
   say "arm $arm rep $rep via $url"
   run_pod loadgen /app/loadgen.py --arm "$arm" --url "$url" --model sim-qwen2.5-0.5b \
     --pods "$(ready_targets app=model)" --requests "${REQUESTS:-800}" --concurrency "${CONCURRENCY:-16}"
   wait_pod loadgen "results/arm-$arm-$rep.jsonl"
-  [ "$arm" = service ] || k logs "deploy/$([ "$arm" = gateway ] && echo pool-a-epp || echo router-epp)" -c epp --tail=2000 > "results/arm-$arm-$rep.epp.log" 2>&1 || true
-  [ "$arm" != gateway ] || k logs deploy/inference-gateway --tail=2000 > "results/arm-$arm-$rep.gateway.log" 2>&1 || true
+  [ "$arm" = service ] || k logs "deploy/$([ "$arm" = standalone ] && echo router-epp || echo pool-a-epp)" -c epp --tail=2000 > "results/arm-$arm-$rep.epp.log" 2>&1 || true
+  if [[ $arm == gateway* ]]; then
+    k logs -l gateway.networking.k8s.io/gateway-name=inference-gateway --tail=2000 > "results/arm-$arm-$rep.gateway.log" 2>&1 || true
+    # The Gateway's data plane by digest (run 49732671548 recorded only the controller).
+    k get pods -l gateway.networking.k8s.io/gateway-name=inference-gateway \
+      -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].image} {.status.containerStatuses[0].imageID}{"\n"}{end}' \
+      | tee -a results/images-agentgateway.txt >> "$LOG"
+  fi
   uninstall_routers
   ;;
 latency)
