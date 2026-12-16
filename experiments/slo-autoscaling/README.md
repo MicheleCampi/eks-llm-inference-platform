@@ -207,3 +207,31 @@ In CI: `.github/workflows/slo-autoscaling.yml`. On every push to a pull
 request a smoke job runs the chain with a short load (mechanics only, no
 verdicts); the measurement (two jobs, ~2.5 h each) runs when the pull
 request gets the label `measure`, and on demand.
+
+## Amendment 1 (2026-12-17, after run 49907429276, before any other run)
+
+Run 49907429276 (two jobs, AMD EPYC 9V74 runners, C1 = 0.75 req/s in both)
+refuted **H2** (the loop burned 649 % and 538 % of the budget) and **H4**
+(4 flaps in each job); H1, H3, H5, H6 and H7 held. **Those verdicts
+stand**; nothing above is changed. The misses sit where the loop had fewer
+replicas than the load needed (minutes 15-20: ~1.6 Ready replicas for
+1.85 req/s, 2.5 x C1; minutes 40-45: ~1.7 for 1.11 req/s), while the EPP's
+pool average of running requests over the arm was 1.31-1.33 per replica:
+the replicas were queueing below the target of 3. The target came from the
+engine's batch (0.75 x `--max-num-seqs`), not from what a replica holds at
+its measured capacity; D-0183 already chose "the requests in flight at the
+measured capacity" for the target, and this protocol did not apply it.
+
+Change, written before the next run:
+
+- **Target = the requests in flight one replica held at C1.** During the C1
+  ladder, after each rate, `avg_over_time` of `sum(running) + sum(waiting)`
+  over the rate's 240 s is read from Prometheus; the value at C1, rounded to
+  2 decimals, replaces the 3 of `manifests/scaledobject.yaml` in every
+  ScaledObject of the job (`results/so-*.yaml`, recorded in `c1.json`).
+  Nothing else changes: same load, arms, drills, hypotheses and thresholds.
+- The next run is reported beside run 49907429276, not in place of it. The
+  simulator is deterministic for a given seed: the two jobs of a run
+  reproduce each other (the same request is the first bad one in both), so
+  two jobs show the result is reproducible, not that it is robust to other
+  traffic.

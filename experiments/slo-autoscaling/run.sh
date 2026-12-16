@@ -85,7 +85,14 @@ pool() {
   say "pool: $1 replica(s) Ready after $((SECONDS - t0)) s (cold start ${COLD_START_S} s)"
 }
 scaled() {  # FILE: apply the ScaledObject, wait for its HPA to be active
-  k apply -f "$1" >/dev/null
+  # Amendment 1: the in-flight target is the requests in flight one replica
+  # held at C1 (results/c1.json), not 0.75 x the batch (the "3" in the file).
+  local thr f="results/so-$(basename "$1")"
+  thr=$(python3 -c 'import json; print(json.load(open("results/c1.json"))["inflight_at_c1"])')
+  sed "s|threshold: \"3\"|threshold: \"$thr\"|" "$1" > "$f"
+  grep -q "threshold: \"$thr\"" "$f" || { echo "threshold not set in $f"; exit 1; }
+  say "in-flight target $thr per replica (amendment 1)"
+  k apply -f "$f" >/dev/null
   local t0=$SECONDS
   until [ "$(k get hpa keda-hpa-model -o jsonpath='{.status.conditions[?(@.type=="ScalingActive")].status}' 2>/dev/null)" = True ]; do
     [ $((SECONDS - t0)) -lt 180 ] || { k describe hpa keda-hpa-model || true; k get scaledobject model -o yaml || true; exit 1; }
@@ -209,6 +216,11 @@ calibrate)
     replay_start calib --arm "calib-$r" --url "$url" --model sim-qwen2.5-0.5b --lengths /in/lengths.json \
       --poisson "$r" --duration "$LADDER_S" --ttft-slo "$T" --tpot-slo "$P" --seed "$SEED"
     replay_wait calib "results/calib-$r.jsonl"
+    # Amendment 1: requests in flight (running + waiting) the replica held over this rate.
+    inf=$(promq "avg_over_time((sum(vllm:num_requests_running{job=\"model\"}) + sum(vllm:num_requests_waiting{job=\"model\"}))[${LADDER_S}s:5s])")
+    inf=$(python3 -c 'import sys; v = float(sys.argv[1]); print(round(v, 4) if v == v else "null")' "$inf")
+    echo "{\"rate\": $r, \"inflight\": $inf}" >> results/calib-inflight.jsonl
+    say "calib $r req/s: in flight $inf"
     gf=$(grep '"summary"' "results/calib-$r.jsonl" | python3 -c 'import json,sys; print(json.load(sys.stdin)["summary"]["good_fraction"])')
     if python3 -c "import sys; sys.exit(0 if float('$gf') >= 0.99 else 1)"; then c1=$r; else break; fi
     sleep 30   # queue drained before the next rate
@@ -218,8 +230,17 @@ calibrate)
     [ -n "${SMOKE_C1:-}" ] || { say "C1: no rate of the ladder held the SLO"; exit 1; }
     c1=$SMOKE_C1; say "C1: smoke, ladder not held, using SMOKE_C1=$c1 (not a measurement)"
   fi
-  printf '{"c1": %s, "rates": "%s", "ladder_s": %s, "T": %s, "P": %s}\n' "$c1" "$RATES" "$LADDER_S" "$T" "$P" > results/c1.json
-  say "C1 = $c1 req/s per replica"
+  inflight=$(python3 -c 'import json,sys
+c1 = float(sys.argv[1])
+rows = [json.loads(l) for l in open("results/calib-inflight.jsonl")]
+v = [r["inflight"] for r in rows if abs(r["rate"] - c1) < 1e-9]
+print(round(v[0], 2) if v and v[0] is not None and v[0] > 0 else "")' "$c1")
+  if [ -z "$inflight" ]; then
+    [ -n "${SMOKE_C1:-}" ] || { say "C1: no in-flight reading at $c1 req/s"; exit 1; }
+    inflight=2; say "C1: smoke, no in-flight reading at $c1, target 2 (not a measurement)"
+  fi
+  printf '{"c1": %s, "rates": "%s", "ladder_s": %s, "T": %s, "P": %s, "inflight_at_c1": %s}\n' "$c1" "$RATES" "$LADDER_S" "$T" "$P" "$inflight" > results/c1.json
+  say "C1 = $c1 req/s per replica, $inflight requests in flight at C1"
   python3 profile.py schedule results/conv.csv "$c1" "$SEED" results/in/schedule.json | tee -a "$LOG"
   ;;
 arm)

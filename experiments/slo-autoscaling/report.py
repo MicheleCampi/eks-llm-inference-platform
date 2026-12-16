@@ -200,7 +200,8 @@ def main():
     for job, J in sorted(jobs.items()):
         print(f"## {job}\n")
         if J["c1"]:
-            print(f"C1 = {J['c1']['c1']} req/s per replica (ladder {J['c1']['rates']}, {J['c1']['ladder_s']} s each)\n")
+            print(f"C1 = {J['c1']['c1']} req/s per replica (ladder {J['c1']['rates']}, {J['c1']['ladder_s']} s each); "
+                  f"in-flight target {J['c1'].get('inflight_at_c1', '3 (0.75 x batch, before amendment 1)')}\n")
         if J["arms"]:
             print("| arm | requests | good | budget burned | TTFT p50 / p99 s | replica-s | mean pods | max pods | ups / downs / flaps | EPP avg queue / running / kv | dispatch lag p99 s | codes |")
             print("|---|---|---|---|---|---|---|---|---|---|---|---|")
