@@ -56,6 +56,16 @@ jobs:
           curl -fsSLo /tmp/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
           echo "$KIND_SHA256  /tmp/kind" | sha256sum -c -
           sudo install /tmp/kind /usr/local/bin/kind
+      - name: kind node image by digest (anonymous Docker Hub pull, then mirror.gcr.io; kind skips its own pull)
+        run: |
+          . experiments/inference-gateway/versions.env
+          img=${KIND_NODE_IMAGE%@*}; dig=${KIND_NODE_IMAGE#*@}
+          for i in 1 2 3; do
+            DOCKER_CONFIG=$(mktemp -d) docker pull -q "$KIND_NODE_IMAGE" && break
+            DOCKER_CONFIG=$(mktemp -d) docker pull -q "mirror.gcr.io/${img%:*}@$dig" && docker tag "mirror.gcr.io/${img%:*}@$dig" "$img" && break
+            sleep $((20 * i))
+          done
+          docker image inspect "$KIND_NODE_IMAGE" --format '{{index .RepoDigests 0}}' 2>/dev/null || docker image inspect "$img" --format '{{.Id}} {{.RepoDigests}}'
       - name: kind, Gateway, Prometheus, KEDA, fake dcgm-exporter, model pool, router
         run: bash experiments/slo-autoscaling/run.sh up
       - name: C1 (one rate, short) and the schedule cut to its first 8 minutes
@@ -158,6 +168,16 @@ jobs:
           curl -fsSLo /tmp/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
           echo "$KIND_SHA256  /tmp/kind" | sha256sum -c -
           sudo install /tmp/kind /usr/local/bin/kind
+      - name: kind node image by digest (anonymous Docker Hub pull, then mirror.gcr.io; kind skips its own pull)
+        run: |
+          . experiments/inference-gateway/versions.env
+          img=${KIND_NODE_IMAGE%@*}; dig=${KIND_NODE_IMAGE#*@}
+          for i in 1 2 3; do
+            DOCKER_CONFIG=$(mktemp -d) docker pull -q "$KIND_NODE_IMAGE" && break
+            DOCKER_CONFIG=$(mktemp -d) docker pull -q "mirror.gcr.io/${img%:*}@$dig" && docker tag "mirror.gcr.io/${img%:*}@$dig" "$img" && break
+            sleep $((20 * i))
+          done
+          docker image inspect "$KIND_NODE_IMAGE" --format '{{index .RepoDigests 0}}' 2>/dev/null || docker image inspect "$img" --format '{{.Id}} {{.RepoDigests}}'
       - name: kind, Gateway, Prometheus, KEDA, fake dcgm-exporter, model pool, router
         run: bash experiments/slo-autoscaling/run.sh up
       - name: C1 by the README rule, then the schedule
