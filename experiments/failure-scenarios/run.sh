@@ -146,6 +146,19 @@ load_wait() {  # NAME
   done
   k logs "load-$name" > "results/$name.jsonl"
   [ "$(k get pod "load-$name" -o jsonpath='{.status.phase}')" = Succeeded ] || { tail -20 "results/$name.jsonl"; exit 1; }
+  # Up to 10 non-200 answers per code and class, with their bodies, in the log (artifacts are not always readable).
+  python3 -c 'import json,sys
+seen = {}
+for l in open(sys.argv[1]):
+    if not l.startswith("{\"req"):
+        continue
+    r = json.loads(l)["req"]
+    if r["code"] == 200:
+        continue
+    key = (r["code"], r.get("cls"))
+    seen[key] = seen.get(key, 0) + 1
+    if seen[key] <= 10:
+        print("non-200:", json.dumps({k: r.get(k) for k in ("i", "t", "cls", "code", "e2e", "dropped", "error")}))' "results/$name.jsonl" | tee -a "$LOG"
   grep '"summary"' "results/$name.jsonl" | tee -a "$LOG"
 }
 # traces NAME: each sampled and unsampled request of results/NAME.jsonl looked up in the

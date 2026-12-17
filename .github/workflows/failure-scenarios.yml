@@ -40,7 +40,7 @@ jobs:
       SMOKE_C1: "0.75"
       S0_S: "60"
       S1_PRE: "60"
-      S1_BURST: "240"
+      S1_BURST: "360"
       S1_POST: "60"
       S2_S: "120"
       S3_PRE: "60"
