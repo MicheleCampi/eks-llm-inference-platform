@@ -223,6 +223,19 @@ if s4 is not None and "outage_gone" in ev4:
         ok = sum(1 for r in post if by.get(r["i"]) and full(by[r["i"]]))
         kept = sum(1 for r in during if by.get(r["i"], {}).get("found"))
         p(f"Traces of requests sent during the outage found afterwards: {kept}/{len(during)} (reported)\n")
+        # Amendment 1: the requests from backend Ready on whose trace is missing or partial,
+        # by seconds after Ready (10 s bins) and by the services that did write spans.
+        miss = [r for r in s4 if r["t"] >= tok and r["code"] == 200 and not (by.get(r["i"]) and full(by[r["i"]]))]
+        bins, kinds = {}, {}
+        for r in miss:
+            b = int((r["t"] - tok) // 10) * 10
+            bins[b] = bins.get(b, 0) + 1
+            k_ = ",".join(by.get(r["i"], {}).get("services") or ["none"])
+            kinds[k_] = kinds.get(k_, 0) + 1
+        allpost = [r for r in s4 if r["t"] >= tok and r["code"] == 200]
+        last = max((r["t"] - tok for r in miss), default=None)
+        p(f"After the backend was Ready: {len(miss)}/{len(allpost)} without a full trace; last one sent {f(last, 0)} s after Ready; "
+          f"by 10 s bin after Ready {dict(sorted(bins.items()))}; services present in those {kinds}\n")
         verdict("H4c", ">= 95 % traced from backend Ready + 60 s", frac(ok, len(post)) >= 0.95 if post else None, f"{ok}/{len(post)}")
     else:
         verdict("H4c", "traces back", None, "no lookup")

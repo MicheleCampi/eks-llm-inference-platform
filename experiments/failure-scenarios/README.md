@@ -202,4 +202,28 @@ guardrail && bash run.sh report && bash run.sh s6 && bash run.sh s6check`.
 
 ## Amendments
 
-None yet.
+**1 (2026-12-17, after run 1, run 50165724622 at 24995de; both jobs on AMD
+EPYC 9V74, C1 = 0.75 req/s in both).** Run 1 stays in the evidence with its
+verdicts. Two things in it are not answers to the questions asked:
+
+- **S2 did not exhaust the pool.** In the `default` arm, 6 x C1 (4.5 req/s on
+  4 replicas) was served 99 % good in both jobs: C1, the highest rate at which
+  *one replica alone* is at least 99 % good, understates what four replicas
+  behind the EPP absorb together. So H2c compared two arms of which neither
+  was overloaded, and the guardrail's batch refusals (37 % of batch, every
+  one a 500 "external processing failed" after exactly the 10 s TTL, H2a
+  refuted) refused traffic the pool could have served. Change: the offered
+  load of S2 is **12 x C1** (`S2_X`), twice the per-replica rate that run 1
+  served at 99 %. Arms, classes, configuration, hypotheses and thresholds
+  unchanged.
+- **H4c was refuted with no way to say why** (240/275 and 251/283 traces
+  after the backend was back; 0 of the requests sent during the outage).
+  Change, report only: for the requests sent after the backend is Ready
+  without a full trace, the report prints when they were sent (10 s bins
+  after Ready) and which services did write spans. S2 also keeps the EPP's
+  whole log and prints its own error lines for refused requests, to tell the
+  EPP's answer from the gateway's mapping of it.
+
+S0, S1, S3, S4, S6 run again unchanged. Run 2 is the measurement of record
+for S2; for the other scenarios a hypothesis holds if it holds in the jobs of
+both runs.

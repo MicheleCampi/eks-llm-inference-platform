@@ -46,6 +46,7 @@ XID_EVICT_S=6                     # A-033 session 3 on a real L4: Xid read 2 s, 
 S0_S=${S0_S:-120}
 S1_PRE=${S1_PRE:-120}; S1_BURST=${S1_BURST:-600}; S1_POST=${S1_POST:-180}
 S2_S=${S2_S:-300}
+S2_X=12                           # amendment 1 (README): 12 x C1, was 6 x C1 in run 1
 S3_PRE=${S3_PRE:-120}; S3_POST=${S3_POST:-300}
 S4_S=${S4_S:-900}; S4_AT=${S4_AT:-300}; S4_DOWN=${S4_DOWN:-180}
 S6_IN=${S6_IN:-90}
@@ -296,11 +297,14 @@ s2)
   k get configmap -o yaml | grep -E 'featureGates|concurrency-detector|defaultRequestTTL' | tee "results/s2-$arm.config.txt" || true
   pool 4
   : > "results/s2-$arm.events.jsonl"
-  load_start "s2-$arm" --phases "6:$S2_S" --classes interactive=0.5,batch
+  load_start "s2-$arm" --phases "${S2_X}:$S2_S" --classes interactive=0.5,batch
   load_wait "s2-$arm"
   k logs deploy/pool-a-epp --since=15m 2>/dev/null | grep -iE 'flow|saturat|shed|evict|reject|Failed to process' | tail -40 > "results/s2-$arm.epp.log" || true
-  # What the EPP answered for the requests it refused (its error, before the gateway maps it).
-  grep -m 5 'Failed to process request' "results/s2-$arm.epp.log" | cut -c1-400 | tee -a "$LOG" || true
+  # What the EPP answered for the requests it refused (its error, before the gateway maps it):
+  # the whole log, not the filtered tail above (amendment 1).
+  k logs deploy/pool-a-epp --since=15m 2>/dev/null > "results/s2-$arm.epp-full.log" || true
+  say "s2-$arm: EPP log lines 'Failed to process request': $(grep -c 'Failed to process request' "results/s2-$arm.epp-full.log" || true), 'TTL': $(grep -ci 'ttl' "results/s2-$arm.epp-full.log" || true)"
+  grep -m 3 'Failed to process request' "results/s2-$arm.epp-full.log" | cut -c1-600 | tee -a "$LOG" || true
   k logs -l gateway.networking.k8s.io/gateway-name=inference-gateway --since=15m 2>/dev/null |
     grep -iE 'ext_proc|external|immediate' | tail -5 | cut -c1-400 | tee -a "$LOG" || true
   [ "$arm" = default ] || router   # back to the chart's defaults for what follows
