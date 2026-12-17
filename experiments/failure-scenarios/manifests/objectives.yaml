@@ -1,0 +1,21 @@
+# Two traffic classes on the one pool (S2, and every other scenario's
+# requests name no objective: priority 0). InferenceObjective from
+# llm-d-router v1.1.0 (CRD pinned in run.sh); the EPP reads it because the
+# gateway chart creates an InferencePool (pool-a).
+apiVersion: llm-d.ai/v1
+kind: InferenceObjective
+metadata:
+  name: interactive
+spec:
+  priority: 10
+  poolRefs:
+    - name: pool-a
+---
+apiVersion: llm-d.ai/v1
+kind: InferenceObjective
+metadata:
+  name: batch
+spec:
+  priority: -10
+  poolRefs:
+    - name: pool-a
