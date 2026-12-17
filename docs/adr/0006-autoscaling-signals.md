@@ -7,8 +7,10 @@
   two runs. Run 1 (target 3 = 0.75 x batch): SLO missed (H2 refuted),
   0.57-0.58x cost. Run 2 (amendment 1, target = in flight at C1): SLO kept
   in both jobs, cost 0.82x and 1.00x (H3 refuted), 2 flaps in one job (H4
-  refuted). Fallback (H6), GPU signal path (H7) and pool following (H5) held
-  in all four jobs
+  refuted). Run 3 (amendment 2, fixed targets 1.0/1.5/2.0): operating point
+  2.0, SLO kept (45 % and 61 % of the budget), 0.57x and 0.54x cost, 1 flap
+  in one job (H4 refuted). Fallback (H6) and GPU signal path (H7) held in
+  all four jobs where they ran; pool following (H5) in all six
 - Relates to: [ADR 0005](0005-gateway-api-inference-pool.md) (the pool is an
   InferencePool behind a Gateway: a Ready replica joins it with no change),
   step 6b (platform-notes D-0183: requests in flight at the measured
@@ -41,7 +43,12 @@ be read.
   from the engine's batch**: run 1 showed that 0.75 x `--max-num-seqs` sits
   above what a replica holds inside the SLO (649 % and 538 % of the error
   budget). The requests in flight at C1 kept the SLO in every job but saved
-  0-18 %; the operating point between the two is not yet chosen (open);
+  0-18 %. Run 3 placed the **operating point at 2.0 requests in flight per
+  replica** (about twice the in-flight at C1): it keeps the SLO at 45-61 %
+  of the budget and saves 43-46 %; 3.0 burns 538-649 %. On a real GPU the
+  number is measured again (R4), the method stays: a ladder for C1, then
+  fixed targets against the fixed pool, the largest that keeps the budget
+  in two jobs;
   1-minute average; HPA scale-up at once, scale-down
   after 300 s; a **replica cap** (`maxReplicaCount`) equal to the pool sized
   for the peak, so the loop never spends more than the static pool would.
@@ -66,6 +73,13 @@ be read.
 - One `ScaledObject` per pool next to its InferencePool; the pool needs no
   change when a replica is added (selector) or removed (EPP drops it when it
   is no longer Ready).
+- The loop still flaps (0-4 times per 45 minutes at every target): 300 s
+  of scale-down stabilisation is shorter than this trace's swings. A
+  longer window trades replica-seconds for stability and is not measured
+  here.
+- The margin is thin: the operating point used 61 % of the budget in one
+  job, and the next step up misses it 5-6 times over. A pool that cannot
+  afford that margin runs at the in-flight at C1 (0 misses, 17-19 % saving).
 - A replica takes its cold start (90 s simulated, 101 s on an L4) before it
   helps: the target must leave headroom for that time, and run 1 shows what
   happens when it does not.

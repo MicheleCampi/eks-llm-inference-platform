@@ -1,4 +1,4 @@
-# SLO autoscaling loop on kind: runs 1 and 2 (2026-12-16/17)
+# SLO autoscaling loop on kind: runs 1 to 3 (2026-12-16/17)
 
 Protocol and hypotheses: [experiments/slo-autoscaling/README.md](../../experiments/slo-autoscaling/README.md),
 written before any run (ROADMAP R2). Decision it informs:
@@ -12,6 +12,7 @@ cost: GitHub-hosted runners.
 | [49890975199](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/runs/49890975199), [49892486752](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/runs/49892486752), [49894444744](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/runs/49894444744) | smoke | mechanics; the first two found the C1 ladder too coarse and the prefill too slow, changed before any measurement (README, C1 note) |
 | [49907429276](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/runs/49907429276) | 4ff80e8 | **run 1**: job 1 `fixed` then `slo`, job 2 `slo` then `fixed`, then both drills; AMD EPYC 9V74, 4 CPUs, 15.6 GiB |
 | [49934655596](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/runs/49934655596) | 2e64424 | **run 2**, amendment 1 (target = requests in flight at C1, measured in the job); job 1 AMD EPYC 9V74, job 2 Intel Xeon 6975P-C |
+| [49957253243](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/runs/49957253243) | 9b21946 | **run 3**, amendment 2 (fixed targets 1.0, 1.5, 2.0; no drills); both jobs Intel Xeon Platinum 8573C |
 
 ## C1
 
@@ -147,3 +148,61 @@ in both, labels on the model pod, back to 1 pod 300 s after release.
   metrics going blind, nothing removed, no bad request), the GPU signal path
   (15 s from a DCGM change to the HPA asking), and the pool following the
   loop (a new replica serves within 10 s of Ready).
+
+## Run 3 (amendment 2)
+
+C1 = 0.75 req/s again in both jobs; the requests in flight at C1 came out
+0.98 and 1.00 (not used as a target in this run). Job 1 ran fixed, 1.0,
+1.5, 2.0; job 2 the reverse order.
+
+| target | job | requests | good | budget burned | TTFT p99 s | replica-s | vs fixed | mean pods | ups / downs / flaps |
+|---|---|---|---|---|---|---|---|---|---|
+| fixed | 1 | 3777 | 3777 | 0 % | 0.168 | 9580 | | 4.00 | 0 / 0 / 0 |
+| fixed | 2 | 3777 | 3777 | 0 % | 0.169 | 9560 | | 4.00 | 0 / 0 / 0 |
+| 1.0 | 1 | 3777 | 3777 | 0 % | 0.169 | 7935 | 0.83x | 3.31 | 3 / 2 / 1 |
+| 1.0 | 2 | 3777 | 3777 | 0 % | 0.170 | 7705 | 0.81x | 3.22 | 2 / 1 / 0 |
+| 1.5 | 1 | 3777 | 3776 | 2.6 % | 0.212 | 7085 | 0.74x | 2.96 | 6 / 5 / 3 |
+| 1.5 | 2 | 3777 | 3759 | 47.7 % | 0.394 | 6880 | 0.72x | 2.87 | 7 / 6 / 4 |
+| **2.0** | 1 | 3777 | 3760 | **45.0 %** | 0.643 | 5455 | **0.57x** | 2.28 | 4 / 2 / **1** |
+| **2.0** | 2 | 3777 | 3754 | **60.9 %** | 0.714 | 5130 | **0.54x** | 2.14 | 2 / 2 / **0** |
+
+Every response was a 200; every miss is a TTFT over 1 s. At 2.0 the worst
+5-minute window had 1.5 % (job 1, minutes 40-45) and 2.6 % (job 2, minutes
+10-15) bad requests; in both the loop was at 2-2.3 Ready replicas. Every replica added served its first request 0.3-15.4 s after
+Ready.
+
+**Operating point** (pre-registered rule: the largest target with budget
+burned <= 100 % in both jobs): **2.0** requests in flight per replica.
+
+| # | run 1 (target 3) | run 2 (in flight at C1) | run 3 (operating point 2.0) |
+|---|---|---|---|
+| H1 fixed keeps the SLO | holds | holds | holds (0 %, 0 %) |
+| H2 the loop keeps the SLO | **refuted** | holds | **holds** (45 %, 61 %) |
+| H3 the loop costs <= 0.85 x fixed | holds | **refuted** | **holds** (0.57x, 0.54x) |
+| H4 0 flaps, <= 4 pods | **refuted** | **refuted** | **refuted** (1 flap in job 1, 0 in job 2) |
+| H5 added replicas serve within 30 s | holds | holds | holds |
+| H6 blind, hold the cap | holds | holds | not run (amendment 2) |
+| H7 DCGM drives the loop | holds | holds | not run (amendment 2) |
+
+## Reading of the three runs
+
+- **The frontier, on this simulator and this trace:** target 1.0 burns 0 %
+  of the budget and saves 17-19 %; 1.5 burns 3-48 % and saves 26-28 %; 2.0
+  burns 45-61 % and saves 43-46 %; 3.0 (run 1) burns 538-649 % and saves
+  42-43 %. Between 2.0 and 3.0 the saving stops growing and the misses grow
+  tenfold: 2.0 is the knee, and it sits close to the edge (61 % in one job).
+- **2.0 is about twice the requests in flight at C1** (0.98-1.00 in this
+  run). That ratio is an observation on one simulator, not a rule: it is the
+  thing to measure again on a real L4 (R4), where a replica's in-flight at
+  capacity comes from the engine, not from a model of it.
+- **Flaps did not go away at any target** (0-4 per arm; fewest at 1.0 and
+  2.0). H4 stays refuted: a 300 s scale-down stabilisation is not enough
+  for this trace's minute-scale swings. A longer window costs replica-seconds
+  and is a separate trade-off, not measured here.
+- **Same seed, different order, different result at 1.5** (2.6 % vs 47.7 %):
+  the replica count depends on when each scaling decision lands against the
+  load, so two jobs are two samples of the loop's timing even when the
+  traffic is identical. A single job is not enough to place a target.
+- **Unchanged since run 1:** the fixed pool never misses; a new replica
+  serves within seconds of Ready; the fallback and the DCGM path held in
+  every job where they ran.

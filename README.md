@@ -513,7 +513,9 @@ Known and accepted for this project; each would be closed before production.
   cold start, 45 minutes of the Azure trace in real time. With the target at
   0.75 x the batch the loop saved 42 % of replica-seconds and missed the SLO
   (538-649 % of the error budget); with the target at what one replica holds
-  at its measured capacity it missed nothing and saved 0-18 %. With
+  at its measured capacity it missed nothing and saved 0-18 %; mapping fixed
+  targets placed the operating point at 2 requests in flight per replica,
+  45-61 % of the budget for a 43-46 % saving. With
   Prometheus down for 3 minutes KEDA held the cap within 43-58 s and every
   request stayed good; a DCGM signal with the exporter's pod labels drove a
   scale-up in 15 s
