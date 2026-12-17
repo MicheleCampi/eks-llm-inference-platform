@@ -235,3 +235,28 @@ Change, written before the next run:
   reproduce each other (the same request is the first bad one in both), so
   two jobs show the result is reproducible, not that it is robust to other
   traffic.
+
+## Amendment 2 (2026-12-17, after run 49934655596, before any other run)
+
+Run 49934655596 (amendment 1) held **H2** in both jobs (0 bad requests of
+3777) and refuted **H3** (0.82x and 1.00x the fixed pool's replica-seconds)
+and **H4** (2 flaps in one job). The target it used, the requests in flight
+at C1, came out 1.02 on one runner and 0.79 on the other, and that
+difference alone moved the saving from 18 % to none. **Those verdicts
+stand.** Run 1 had shown that a target of 3 saves 42 % and misses the SLO.
+The question left is where between ~1 and 3 the SLO stops holding.
+
+Change, written before the next run:
+
+- The `slo` arm runs at three **fixed** targets, **1.0, 1.5 and 2.0**
+  requests in flight per replica (`arm slo:1.5`), each against the same
+  fixed pool and the same 45 minutes; job 1 in the order fixed, 1.0, 1.5,
+  2.0, job 2 in the reverse order. C1 is still measured (it sets the load).
+- **Operating point** = the largest of the three targets whose budget
+  burned is <= 100 % in both jobs. H2-H5 are read at that point with their
+  thresholds unchanged; the table of all three targets is reported beside
+  it. If no target holds H2 in both jobs, there is no operating point and
+  the ADR keeps the target of amendment 1.
+- The drills are not repeated: H6 and H7 held in all four jobs of runs 1
+  and 2, and nothing they test changes.
+- Reported beside runs 1 and 2, not in place of them.

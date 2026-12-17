@@ -88,10 +88,11 @@ scaled() {  # FILE: apply the ScaledObject, wait for its HPA to be active
   # Amendment 1: the in-flight target is the requests in flight one replica
   # held at C1 (results/c1.json), not 0.75 x the batch (the "3" in the file).
   local thr f="results/so-$(basename "$1")"
-  thr=$(python3 -c 'import json; print(json.load(open("results/c1.json"))["inflight_at_c1"])')
+  # Amendment 2: a fixed target per arm (TARGET) instead.
+  thr=${TARGET:-$(python3 -c 'import json; print(json.load(open("results/c1.json"))["inflight_at_c1"])')}
   sed "s|threshold: \"3\"|threshold: \"$thr\"|" "$1" > "$f"
   grep -q "threshold: \"$thr\"" "$f" || { echo "threshold not set in $f"; exit 1; }
-  say "in-flight target $thr per replica (amendment 1)"
+  say "in-flight target $thr per replica (${TARGET:+amendment 2, fixed}${TARGET:-amendment 1, in flight at C1})"
   k apply -f "$f" >/dev/null
   local t0=$SECONDS
   until [ "$(k get hpa keda-hpa-model -o jsonpath='{.status.conditions[?(@.type=="ScalingActive")].status}' 2>/dev/null)" = True ]; do
@@ -244,7 +245,9 @@ print(round(v[0], 2) if v and v[0] is not None and v[0] > 0 else "")' "$c1")
   python3 profile.py schedule results/conv.csv "$c1" "$SEED" results/in/schedule.json | tee -a "$LOG"
   ;;
 arm)
-  arm=${2:?arm: fixed | slo}; name=${3:?name}
+  arm=${2:?arm: fixed | slo | slo:TARGET}; name=${3:?name}
+  # Amendment 2: slo:1.5 = the loop with a fixed in-flight target of 1.5.
+  if [[ $arm == slo:* ]]; then export TARGET=${arm#slo:}; arm=slo; label="slo-t$TARGET"; else label=$arm; fi
   case "$arm" in
     fixed) pool "$FIXED_REPLICAS" ;;
     slo) pool 1; scaled manifests/scaledobject.yaml ;;
@@ -270,7 +273,7 @@ arm)
     k get scaledobject model -o yaml > "results/$name.scaledobject.yaml" || true
   fi
   k get events --sort-by=.lastTimestamp 2>/dev/null | grep -E 'model|keda|hpa' > "results/$name.k8s-events.txt" || true
-  printf '{"name": "%s", "arm": "%s", "started": "%s", "T": %s, "P": %s, "c1": %s}\n' "$name" "$arm" "$started" "$T" "$P" "$(c1)" > "results/$name.meta.json"
+  printf '{"name": "%s", "arm": "%s", "target": "%s", "started": "%s", "T": %s, "P": %s, "c1": %s}\n' "$name" "$label" "${TARGET:-}" "$started" "$T" "$P" "$(c1)" > "results/$name.meta.json"
   python3 report.py --one "results/$name" | tee -a "$LOG"
   ;;
 drill)

@@ -194,6 +194,29 @@ def main():
                 jobs[name]["arms" if k == "arm" else k].append(arm(base) if k == "arm" else fallback(base) if k == "fallback" else dcgm(base))
             except Exception as exc:  # a broken result is reported, not hidden
                 print(f"- {base}: not readable ({exc})")
+    out2, best = [], None
+    # Amendment 2: the frontier of fixed targets.
+    targets = sorted({r["arm"] for J in jobs.values() for r in J["arms"] if r["arm"].startswith("slo-t")},
+                     key=lambda a: float(a[5:]))
+    if targets:
+        out2.append("## Amendment 2: fixed targets\n")
+        out2.append("| target | job | budget burned | replica-s vs fixed | flaps | max pods |")
+        out2.append("|---|---|---|---|---|---|")
+        for t in targets:
+            ok_all = True
+            for job, J in sorted(jobs.items()):
+                by = {r["arm"]: r for r in J["arms"]}
+                s, fx = by.get(t), by.get("fixed")
+                if not s or not fx:
+                    ok_all = False
+                    continue
+                ratio = s["replica_s"] / fx["replica_s"]
+                ok_all &= s["budget"] is not None and s["budget"] <= 1.0
+                out2.append(f"| {t[5:]} | {job} | {f(100 * s['budget'], 1)} % | {ratio:.2f}x | {s['flaps']} | {s['max_live']} |")
+            if ok_all:
+                best = t
+        out2.append(f"\nOperating point (the largest target whose budget burned is <= 100 % in every job): "
+              f"{best[5:] if best else 'none'}\n")
     print("# SLO autoscaling loop\n")
     print(f"SLO TTFT <= 1.0 s and TPOT <= 0.15 s; budget {BUDGET:.0%}; measured window {WARMUP_S}-{WINDOW_S} s of the replay.\n")
     h = {k: [] for k in ("H1", "H2", "H3", "H4", "H5", "H6", "H7")}
@@ -220,7 +243,7 @@ def main():
                         f"{x['pod']} Ready at {x['ready_s']} s, first served {x['first_served_after_ready_s']} s later" for x in r["follow"]))
             print()
         by = {r["arm"]: r for r in J["arms"]}
-        fx, sl = by.get("fixed"), by.get("slo")
+        fx, sl = by.get("fixed"), by.get("slo") or (by.get(best) if best else None)
         if fx:
             h["H1"].append((fx["budget"] is not None and fx["budget"] <= 1.0, f"{job}: fixed burned {f(100 * fx['budget'], 1)} % (limit 100 %)"))
         if sl:
@@ -248,6 +271,10 @@ def main():
             h["H7"].append((ok, f"{job}: series on pod {d['labels'].get('pod')} ns {d['labels'].get('namespace')}, desired 2 after "
                                 f"{d['desired_2_after_s']} s (limit {DCGM_UP_S}), early scale-down {d['scale_down_before_300s']}, "
                                 f"back to 1 after {d['back_to_1_after_clear_s']} s (limit 420)"))
+    for line in out2:
+        print(line)
+    if best:
+        print(f"H2-H5 below are read at the operating point, target {best[5:]}.\n")
     print("## Hypotheses (each must hold in every job)\n")
     for k, rs in h.items():
         v = "holds" if rs and all(ok for ok, _ in rs) else "refuted" if rs else "not evaluated"

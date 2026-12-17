@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "jobs to run, comma-separated: 1 = fixed then slo; 2 = slo then fixed"
+        description: "jobs to run, comma-separated: 1 = fixed, then targets 1.0, 1.5, 2.0; 2 = the reverse order (amendment 2)"
         default: "1,2"
 
 permissions:
@@ -136,17 +136,21 @@ jobs:
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os
-          order = {"1": "fixed slo", "2": "slo fixed"}
+          # Amendment 2 (README): the loop at fixed targets against the fixed pool.
+          order = {"1": "fixed slo:1.0 slo:1.5 slo:2.0", "2": "slo:2.0 slo:1.5 slo:1.0 fixed"}
           want = [j.strip() for j in os.environ["JOBS"].split(",") if j.strip()]
           assert want and all(j in order for j in want), f"unknown job in {want}"
           print("include=" + json.dumps([{"job": j, "arms": order[j]} for j in want]))
           PY
 
   measure:
-    name: job ${{ matrix.job }} (${{ matrix.arms }}, then the drills)
+    name: job ${{ matrix.job }} (${{ matrix.arms }})
     needs: jobs
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 300
+    env:
+      # The drills held in all four jobs of runs 1 and 2; amendment 2 does not repeat them.
+      R_DRILLS: "0"
     concurrency:
       group: slo-autoscaling-measure-${{ github.ref }}-${{ matrix.job }}
       cancel-in-progress: false
@@ -182,19 +186,21 @@ jobs:
         run: bash experiments/slo-autoscaling/run.sh up
       - name: C1 by the README rule, then the schedule
         run: bash experiments/slo-autoscaling/run.sh calibrate
-      - name: Arms in this job's order (45 minutes each)
+      - name: Arms in this job's order (47 minutes each)
         env:
           JOB: ${{ matrix.job }}
           ARMS: ${{ matrix.arms }}
         run: |
           for a in $ARMS; do
-            bash experiments/slo-autoscaling/run.sh arm "$a" "$a-$JOB"
+            bash experiments/slo-autoscaling/run.sh arm "$a" "${a/:/-t}-$JOB"
           done
       - name: Fallback drill (H6)
+        if: env.R_DRILLS == '1'
         env:
           JOB: ${{ matrix.job }}
         run: bash experiments/slo-autoscaling/run.sh drill fallback "fallback-$JOB"
       - name: DCGM drill (H7)
+        if: env.R_DRILLS == '1'
         env:
           JOB: ${{ matrix.job }}
         run: bash experiments/slo-autoscaling/run.sh drill dcgm "dcgm-$JOB"
