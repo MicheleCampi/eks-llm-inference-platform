@@ -298,7 +298,11 @@ s2)
   : > "results/s2-$arm.events.jsonl"
   load_start "s2-$arm" --phases "6:$S2_S" --classes interactive=0.5,batch
   load_wait "s2-$arm"
-  k logs deploy/pool-a-epp --since=15m 2>/dev/null | grep -iE 'flow|saturat|shed|evict|reject' | tail -40 > "results/s2-$arm.epp.log" || true
+  k logs deploy/pool-a-epp --since=15m 2>/dev/null | grep -iE 'flow|saturat|shed|evict|reject|Failed to process' | tail -40 > "results/s2-$arm.epp.log" || true
+  # What the EPP answered for the requests it refused (its error, before the gateway maps it).
+  grep -m 5 'Failed to process request' "results/s2-$arm.epp.log" | cut -c1-400 | tee -a "$LOG" || true
+  k logs -l gateway.networking.k8s.io/gateway-name=inference-gateway --since=15m 2>/dev/null |
+    grep -iE 'ext_proc|external|immediate' | tail -5 | cut -c1-400 | tee -a "$LOG" || true
   [ "$arm" = default ] || router   # back to the chart's defaults for what follows
   ;;
 s3)
