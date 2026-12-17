@@ -1,0 +1,92 @@
+# The fake dcgm-exporter (fake_dcgm.py, README "DCGM on kind"): one pod
+# standing in for the per-node DaemonSet, label app=dcgm-exporter as in gke
+# ci/remediator-kind-check.sh. It may list pods in the model namespace and
+# nothing else. run.sh fills PY_IMAGE and creates the ConfigMap with the code.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gpu
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dcgm-exporter
+  namespace: gpu
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dcgm-exporter-pods
+  namespace: bench
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dcgm-exporter-pods
+  namespace: bench
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dcgm-exporter-pods
+subjects:
+  - kind: ServiceAccount
+    name: dcgm-exporter
+    namespace: gpu
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dcgm-exporter
+  namespace: gpu
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: dcgm-exporter}
+  template:
+    metadata:
+      labels: {app: dcgm-exporter}
+    spec:
+      serviceAccountName: dcgm-exporter
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: exporter
+          image: PY_IMAGE
+          command: ["python3", "/app/fake_dcgm.py"]
+          env:
+            - {name: MODEL_NAMESPACE, value: bench}
+            - {name: MODEL_SELECTOR, value: app=model}
+            - {name: COLLECT_S, value: "1"}
+          ports:
+            - {name: metrics, containerPort: 9400}
+          readinessProbe:
+            httpGet: {path: /health, port: 9400}
+            periodSeconds: 2
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: code, mountPath: /app}
+      volumes:
+        - name: code
+          configMap: {name: fake-dcgm}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dcgm-exporter
+  namespace: gpu
+spec:
+  selector: {app: dcgm-exporter}
+  ports:
+    - {name: metrics, port: 9400, targetPort: 9400}

@@ -1,0 +1,53 @@
+# The loop with the GPU signal added (README, H7): the ScaledObject of
+# scaledobject.yaml plus a second trigger on the fake dcgm-exporter's
+# DCGM_FI_DEV_GPU_UTIL summed over the model pods, target 80 per replica.
+# HPA takes the larger of the two recommendations. Used by the DCGM drill
+# only: whether GPU utilisation belongs in the loop is for a real L4 (R4).
+#
+# Base: the loop (README "The loop", fixed before any run): KEDA scales the model
+# Deployment between 1 and 4 replicas on vLLM's requests in flight per
+# replica (running + waiting, summed over the pods, 1-minute average, the
+# signal of ../autoscaling-knee and of vllm-coldstart-operator's KEDA
+# example), target 3 = 0.75 x --max-num-seqs. Scale-up at once, scale-down
+# after 300 s of lower recommendations (the Kubernetes default). If the
+# metric cannot be read 3 times in a row (Prometheus down), KEDA holds the
+# pool at 4 replicas, the most it may have: when blind, pay rather than
+# miss the SLO (scenario 4 of the reference architecture, H6).
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: model
+  namespace: bench
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: model
+  pollingInterval: 15
+  minReplicaCount: 1
+  maxReplicaCount: 4
+  fallback:
+    failureThreshold: 3
+    replicas: 4
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+        scaleDown:
+          stabilizationWindowSeconds: 300
+  triggers:
+    - type: prometheus
+      name: inflight
+      metadata:
+        serverAddress: http://prometheus.monitoring.svc:9090
+        # Two sums: avg_over_time drops the metric name, so one selector over
+        # both gauges would leave two series per pod with one labelset.
+        query: 'sum(avg_over_time(vllm:num_requests_running{job="model"}[1m])) + sum(avg_over_time(vllm:num_requests_waiting{job="model"}[1m]))'
+        threshold: "3"
+    - type: prometheus
+      name: gpu-util
+      metadata:
+        serverAddress: http://prometheus.monitoring.svc:9090
+        query: 'sum(DCGM_FI_DEV_GPU_UTIL{job="dcgm",namespace="bench",pod=~"model-.*"})'
+        threshold: "80"

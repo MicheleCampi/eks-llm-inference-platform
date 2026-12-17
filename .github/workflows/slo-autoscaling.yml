@@ -1,0 +1,234 @@
+name: slo-autoscaling
+
+# The SLO autoscaling loop (ROADMAP R2) on kind, on GitHub-hosted runners:
+# zero cloud cost. Protocol and hypotheses in
+# experiments/slo-autoscaling/README.md, results in docs/evidence/, the
+# design choice in docs/adr/0006. On every push to a pull request that
+# touches the experiment a smoke job runs the whole chain with a short load
+# (mechanics only, no verdicts). The measurement, two jobs of ~2.5 h in
+# opposite arm orders, runs when the pull request is labelled `measure` and
+# on demand; a later push does not re-run it. It measures, it does not gate.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - experiments/slo-autoscaling/**
+      - .github/workflows/slo-autoscaling.yml
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: "jobs to run, comma-separated: 1 = fixed, then targets 1.0, 1.5, 2.0; 2 = the reverse order (amendment 2)"
+        default: "1,2"
+
+permissions:
+  contents: read
+
+env:
+  KIND_VERSION: v0.33.0
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+
+jobs:
+  smoke:
+    name: smoke (the chain with a short load; mechanics only)
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    concurrency:
+      group: slo-autoscaling-smoke-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      RATES: "0.5 0.75"
+      LADDER_S: "60"
+      SMOKE_C1: "0.75"
+      PROM_DOWN_S: "90"
+      FB_DURATION_S: "420"
+      DCGM_HOLD_S: "200"
+      DCGM_AFTER_S: "360"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned tools (helm from inference-platform-ci; kind by SHA-256)
+        run: |
+          bash ci/install-tools.sh > /dev/null
+          echo "$PWD/.ci-bin" >> "$GITHUB_PATH"
+          curl -fsSLo /tmp/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          echo "$KIND_SHA256  /tmp/kind" | sha256sum -c -
+          sudo install /tmp/kind /usr/local/bin/kind
+      - name: kind node image by digest (anonymous Docker Hub pull, then mirror.gcr.io; kind skips its own pull)
+        run: |
+          . experiments/inference-gateway/versions.env
+          img=${KIND_NODE_IMAGE%@*}; dig=${KIND_NODE_IMAGE#*@}
+          for i in 1 2 3; do
+            DOCKER_CONFIG=$(mktemp -d) docker pull -q "$KIND_NODE_IMAGE" && break
+            DOCKER_CONFIG=$(mktemp -d) docker pull -q "mirror.gcr.io/${img%:*}@$dig" && docker tag "mirror.gcr.io/${img%:*}@$dig" "$img" && break
+            sleep $((20 * i))
+          done
+          docker image inspect "$KIND_NODE_IMAGE" --format '{{index .RepoDigests 0}}' 2>/dev/null || docker image inspect "$img" --format '{{.Id}} {{.RepoDigests}}'
+      - name: kind, Gateway, Prometheus, KEDA, fake dcgm-exporter, model pool, router
+        run: bash experiments/slo-autoscaling/run.sh up
+      - name: C1 (one rate, short) and the schedule cut to its first 8 minutes
+        working-directory: experiments/slo-autoscaling
+        run: |
+          bash run.sh calibrate
+          python3 -c "import json; s=json.load(open('results/in/schedule.json')); s['requests']=[r for r in s['requests'] if r[0] < 480]; s['meta']['replay_s']=480; json.dump(s, open('results/in/schedule.json','w'))"
+      - name: The loop on 8 minutes of the trace
+        run: bash experiments/slo-autoscaling/run.sh arm slo slo-smoke
+      - name: Fallback drill (shortened)
+        run: bash experiments/slo-autoscaling/run.sh drill fallback fallback-smoke
+      - name: DCGM drill (shortened)
+        run: bash experiments/slo-autoscaling/run.sh drill dcgm dcgm-smoke
+      - name: Report (mechanics; the smoke's numbers are not the protocol's)
+        if: always()
+        run: bash experiments/slo-autoscaling/run.sh report | tee -a "$GITHUB_STEP_SUMMARY" || true
+      - name: Mechanics check
+        working-directory: experiments/slo-autoscaling
+        run: |
+          python3 - <<'PY'
+          import json
+          s = [json.loads(l) for l in open("results/slo-smoke.samples.jsonl")]
+          assert any(x.get("hpa", {}).get("desired") for x in s), "no HPA seen"
+          assert any(len([p for p in x["pods"] if p["ready"]]) >= 2 for x in s), "the loop never added a Ready replica"
+          f = [json.loads(l) for l in open("results/fallback-smoke.samples.jsonl")]
+          assert any(x.get("so", {}).get("Fallback") == "True" for x in f), "KEDA never reported Fallback"
+          d = [json.loads(l) for l in open("results/dcgm-smoke.samples.jsonl")]
+          assert any((x.get("hpa", {}).get("desired") or 0) >= 2 for x in d), "the DCGM trigger never asked for 2"
+          print("smoke: the loop scaled, fallback reported, the DCGM trigger scaled")
+          PY
+      - name: Cluster state on failure
+        if: failure()
+        timeout-minutes: 3
+        run: |
+          k="kubectl --request-timeout=20s"
+          $k -n bench get pods,hpa,scaledobject,inferencepool,httproute -o wide || true
+          $k -n bench describe hpa || true
+          $k -n bench get scaledobject model -o yaml || true
+          $k -n keda logs deploy/keda-operator --tail=150 || true
+          $k -n gpu logs deploy/dcgm-exporter --tail=40 || true
+          $k -n bench logs deploy/pool-a-epp --tail=60 || true
+          $k -n bench get events --sort-by=.lastTimestamp | tail -60 || true
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: slo-autoscaling-smoke
+          path: |
+            experiments/slo-autoscaling/results/*.jsonl
+            experiments/slo-autoscaling/results/*.json
+            experiments/slo-autoscaling/results/*.txt
+            experiments/slo-autoscaling/results/*.log
+            experiments/slo-autoscaling/results/*.yaml
+            experiments/slo-autoscaling/results/report.md
+          if-no-files-found: ignore
+
+  jobs:
+    name: jobs to run
+    if: github.event_name == 'workflow_dispatch' || (github.event.action == 'labeled' && github.event.label.name == 'measure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      include: ${{ steps.pick.outputs.include }}
+    steps:
+      - id: pick
+        env:
+          JOBS: ${{ inputs.jobs || '1,2' }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          # Amendment 2 (README): the loop at fixed targets against the fixed pool.
+          order = {"1": "fixed slo:1.0 slo:1.5 slo:2.0", "2": "slo:2.0 slo:1.5 slo:1.0 fixed"}
+          want = [j.strip() for j in os.environ["JOBS"].split(",") if j.strip()]
+          assert want and all(j in order for j in want), f"unknown job in {want}"
+          print("include=" + json.dumps([{"job": j, "arms": order[j]} for j in want]))
+          PY
+
+  measure:
+    name: job ${{ matrix.job }} (${{ matrix.arms }})
+    needs: jobs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      # The drills held in all four jobs of runs 1 and 2; amendment 2 does not repeat them.
+      R_DRILLS: "0"
+    concurrency:
+      group: slo-autoscaling-measure-${{ github.ref }}-${{ matrix.job }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.jobs.outputs.include) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Runner
+        run: |
+          { lscpu | grep -E '^(Model name|CPU\(s\)):'; free -g | head -2; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Install pinned tools (helm from inference-platform-ci; kind by SHA-256)
+        run: |
+          bash ci/install-tools.sh > /dev/null
+          echo "$PWD/.ci-bin" >> "$GITHUB_PATH"
+          curl -fsSLo /tmp/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          echo "$KIND_SHA256  /tmp/kind" | sha256sum -c -
+          sudo install /tmp/kind /usr/local/bin/kind
+      - name: kind node image by digest (anonymous Docker Hub pull, then mirror.gcr.io; kind skips its own pull)
+        run: |
+          . experiments/inference-gateway/versions.env
+          img=${KIND_NODE_IMAGE%@*}; dig=${KIND_NODE_IMAGE#*@}
+          for i in 1 2 3; do
+            DOCKER_CONFIG=$(mktemp -d) docker pull -q "$KIND_NODE_IMAGE" && break
+            DOCKER_CONFIG=$(mktemp -d) docker pull -q "mirror.gcr.io/${img%:*}@$dig" && docker tag "mirror.gcr.io/${img%:*}@$dig" "$img" && break
+            sleep $((20 * i))
+          done
+          docker image inspect "$KIND_NODE_IMAGE" --format '{{index .RepoDigests 0}}' 2>/dev/null || docker image inspect "$img" --format '{{.Id}} {{.RepoDigests}}'
+      - name: kind, Gateway, Prometheus, KEDA, fake dcgm-exporter, model pool, router
+        run: bash experiments/slo-autoscaling/run.sh up
+      - name: C1 by the README rule, then the schedule
+        run: bash experiments/slo-autoscaling/run.sh calibrate
+      - name: Arms in this job's order (47 minutes each)
+        env:
+          JOB: ${{ matrix.job }}
+          ARMS: ${{ matrix.arms }}
+        run: |
+          for a in $ARMS; do
+            bash experiments/slo-autoscaling/run.sh arm "$a" "${a/:/-t}-$JOB"
+          done
+      - name: Fallback drill (H6)
+        if: env.R_DRILLS == '1'
+        env:
+          JOB: ${{ matrix.job }}
+        run: bash experiments/slo-autoscaling/run.sh drill fallback "fallback-$JOB"
+      - name: DCGM drill (H7)
+        if: env.R_DRILLS == '1'
+        env:
+          JOB: ${{ matrix.job }}
+        run: bash experiments/slo-autoscaling/run.sh drill dcgm "dcgm-$JOB"
+      - name: Report
+        if: always()
+        run: |
+          bash experiments/slo-autoscaling/run.sh report || true
+          cat experiments/slo-autoscaling/results/report.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Cluster state on failure
+        if: failure()
+        timeout-minutes: 3
+        run: |
+          k="kubectl --request-timeout=20s"
+          $k -n bench get pods,hpa,scaledobject -o wide || true
+          $k -n bench describe hpa || true
+          $k -n keda logs deploy/keda-operator --tail=150 || true
+          $k -n bench get events --sort-by=.lastTimestamp | tail -60 || true
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: slo-autoscaling-job-${{ matrix.job }}
+          path: |
+            experiments/slo-autoscaling/results/*.jsonl
+            experiments/slo-autoscaling/results/*.json
+            experiments/slo-autoscaling/results/*.txt
+            experiments/slo-autoscaling/results/*.log
+            experiments/slo-autoscaling/results/*.yaml
+            experiments/slo-autoscaling/results/report.md
+            experiments/slo-autoscaling/results/in/
+          if-no-files-found: ignore
