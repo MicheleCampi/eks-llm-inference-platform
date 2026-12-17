@@ -509,7 +509,7 @@ Known and accepted for this project; each would be closed before production.
   ([evidence](docs/evidence/inference-gateway-2026-12-16.md),
   [ADR 0005](docs/adr/0005-gateway-api-inference-pool.md)).
 - SLO autoscaling loop behind that Gateway, on kind at zero cost (ADR 0006,
-  proposed): KEDA on vLLM requests in flight, simulated replicas with a 90 s
+  accepted): KEDA on vLLM requests in flight, simulated replicas with a 90 s
   cold start, 45 minutes of the Azure trace in real time. With the target at
   0.75 x the batch the loop saved 42 % of replica-seconds and missed the SLO
   (538-649 % of the error budget); with the target at what one replica holds

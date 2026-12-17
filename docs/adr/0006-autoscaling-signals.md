@@ -1,7 +1,8 @@
 # ADR 0006: What scales the model pool, and what it does when blind
 
-- Status: **proposed** (2026-12-16, ROADMAP R2, platform-notes D-0220);
-  decided after the run of
+- Status: **accepted** (2026-12-17, Michele, platform-notes D-0224, with
+  the operating point of run 3, 2.0 requests in flight per replica),
+  proposed 2026-12-16 (ROADMAP R2, D-0220); measured by
   [experiments/slo-autoscaling](../../experiments/slo-autoscaling/README.md)
 - Evidence: [slo-autoscaling-2026-12-16](../evidence/slo-autoscaling-2026-12-16.md),
   two runs. Run 1 (target 3 = 0.75 x batch): SLO missed (H2 refuted),
@@ -36,7 +37,7 @@ when it is not. Candidate signals, all available on the platform today:
 and one question every loop must answer: what to do when the signal cannot
 be read.
 
-## Decision (proposed; the run decides)
+## Decision
 
 - **Scale on requests in flight per replica** (1), KEDA `prometheus`
   trigger, `AverageValue` target **from the replica's measured capacity, not

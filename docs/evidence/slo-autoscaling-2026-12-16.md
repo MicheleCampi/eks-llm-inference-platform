@@ -2,7 +2,8 @@
 
 Protocol and hypotheses: [experiments/slo-autoscaling/README.md](../../experiments/slo-autoscaling/README.md),
 written before any run (ROADMAP R2). Decision it informs:
-[ADR 0006](../adr/0006-autoscaling-signals.md), **proposed**. Zero cloud
+[ADR 0006](../adr/0006-autoscaling-signals.md), **accepted** 2026-12-17 at
+the operating point of run 3. Zero cloud
 cost: GitHub-hosted runners.
 
 ## Runs
