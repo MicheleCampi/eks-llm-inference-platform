@@ -1,4 +1,4 @@
-# SLO autoscaling loop on kind: run 1 (2026-12-16)
+# SLO autoscaling loop on kind: runs 1 and 2 (2026-12-16/17)
 
 Protocol and hypotheses: [experiments/slo-autoscaling/README.md](../../experiments/slo-autoscaling/README.md),
 written before any run (ROADMAP R2). Decision it informs:
@@ -11,6 +11,7 @@ cost: GitHub-hosted runners.
 |---|---|---|
 | [49890975199](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/runs/49890975199), [49892486752](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/runs/49892486752), [49894444744](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/runs/49894444744) | smoke | mechanics; the first two found the C1 ladder too coarse and the prefill too slow, changed before any measurement (README, C1 note) |
 | [49907429276](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/runs/49907429276) | 4ff80e8 | **run 1**: job 1 `fixed` then `slo`, job 2 `slo` then `fixed`, then both drills; AMD EPYC 9V74, 4 CPUs, 15.6 GiB |
+| [49934655596](https://github.com/MicheleCampi/eks-llm-inference-platform/actions/runs/49934655596) | 2e64424 | **run 2**, amendment 1 (target = requests in flight at C1, measured in the job); job 1 AMD EPYC 9V74, job 2 Intel Xeon 6975P-C |
 
 ## C1
 
@@ -92,5 +93,57 @@ whose TTFT went over 1 s while it waited in a replica's queue.
 - The two jobs agree to the request: the simulator is deterministic for a
   seed. This is reproducibility, not a second sample of traffic.
 
-Next: run 2 with amendment 1 (target = in flight at C1, measured in the
-job), reported beside this one.
+## Run 2 (amendment 1)
+
+C1 = 0.75 req/s again in both jobs. The requests in flight at C1, the new
+target, came out **1.02** (job 1, AMD) and **0.79** (job 2, Intel): the same
+seeded load on the same simulator, read over 240 s from Prometheus on two
+runner types, differs by 29 %.
+
+| arm | target | requests | good | budget burned | replica-s | vs fixed | mean pods | ups / downs / flaps |
+|---|---|---|---|---|---|---|---|---|
+| fixed-1 | | 3777 | 3777 | 0 % | 9580 | | 4.00 | 0 / 0 / 0 |
+| slo-1 | 1.02 | 3777 | 3777 | **0 %** | 7875 | **0.82x** | 3.29 | 3 / 3 / **2** |
+| fixed-2 | | 3777 | 3777 | 0 % | 9580 | | 4.00 | 0 / 0 / 0 |
+| slo-2 | 0.79 | 3777 | 3777 | **0 %** | 9580 | **1.00x** | 4.00 | 1 / 0 / 0 |
+
+`slo-1` per 5 minutes (offered req/s / mean Ready / bad %): 1.41 / 4.0 / 0;
+1.67 / 3.48 / 0; 1.85 / 3.58 / 0; 2.07 / 2.98 / 0; 1.72 / 2.6 / 0;
+1.46 / 3.0 / 0; 1.30 / 3.0 / 0; 1.11 / 3.0 / 0. `slo-2` went to the cap of 4
+within the warm-up and stayed there.
+
+Drills, run 2: fallback desired 4 after 43 and 44 s, 0 pods removed during
+183 s blind, cleared after 11 s, 282 of 282 good; DCGM desired 2 after 15 s
+in both, labels on the model pod, back to 1 pod 300 s after release.
+
+| # | run 1 | run 2 |
+|---|---|---|
+| H1 fixed keeps the SLO | holds | holds |
+| H2 the loop keeps the SLO | **refuted** (649 %, 538 %) | **holds** (0 %, 0 %) |
+| H3 the loop costs <= 0.85 x fixed | holds (0.58x, 0.57x) | **refuted** (0.82x holds, 1.00x fails) |
+| H4 0 flaps, <= 4 pods | **refuted** (4, 4) | **refuted** (2 flaps in job 1, 0 in job 2) |
+| H5 added replicas serve within 30 s | holds | holds |
+| H6 blind, hold the cap | holds | holds |
+| H7 DCGM drives the loop | holds | holds |
+
+## Reading of the two runs
+
+- **The signal is right, the target is the whole game.** The same trigger
+  on requests in flight with a target of 3 saved 42 % and missed the SLO
+  5-6 times over budget; with a target of 0.79-1.02 it never missed and
+  saved 0-18 %. Between the two there is a frontier this experiment did not
+  map.
+- **"In flight at C1" is a safe target, not a cheap one.** It is what one
+  replica holds when it is just inside the SLO, so the loop adds a replica
+  before any replica gets there. With 0.79 that meant the cap all the time:
+  no saving. With 1.02 it saved 18 % at 0 misses, with 2 flaps (a scale-down
+  followed by a scale-up within 300 s; no request was bad around them).
+- **The target is fragile to its own measurement.** A 29 % difference in the
+  measured in-flight value between two runners turned an 18 % saving into
+  none. A target read once from a 240 s ladder step is not a stable
+  operating point; it needs either a longer measurement or a margin chosen
+  on purpose.
+- **What holds in all four jobs:** the fallback (cap within 43-58 s of the
+  metrics going blind, nothing removed, no bad request), the GPU signal path
+  (15 s from a DCGM change to the HPA asking), and the pool following the
+  loop (a new replica serves within 10 s of Ready).

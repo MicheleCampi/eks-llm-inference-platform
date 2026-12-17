@@ -3,8 +3,12 @@
 - Status: **proposed** (2026-12-16, ROADMAP R2, platform-notes D-0220);
   decided after the run of
   [experiments/slo-autoscaling](../../experiments/slo-autoscaling/README.md)
-- Evidence: `docs/evidence/slo-autoscaling-<date>.md` (to be written from
-  the run; hypotheses H1-H7 fixed before it)
+- Evidence: [slo-autoscaling-2026-12-16](../evidence/slo-autoscaling-2026-12-16.md),
+  two runs. Run 1 (target 3 = 0.75 x batch): SLO missed (H2 refuted),
+  0.57-0.58x cost. Run 2 (amendment 1, target = in flight at C1): SLO kept
+  in both jobs, cost 0.82x and 1.00x (H3 refuted), 2 flaps in one job (H4
+  refuted). Fallback (H6), GPU signal path (H7) and pool following (H5) held
+  in all four jobs
 - Relates to: [ADR 0005](0005-gateway-api-inference-pool.md) (the pool is an
   InferencePool behind a Gateway: a Ready replica joins it with no change),
   step 6b (platform-notes D-0183: requests in flight at the measured
@@ -33,8 +37,12 @@ be read.
 ## Decision (proposed; the run decides)
 
 - **Scale on requests in flight per replica** (1), KEDA `prometheus`
-  trigger, `AverageValue` target **0.75 x the engine's batch**
-  (`--max-num-seqs`), 1-minute average; HPA scale-up at once, scale-down
+  trigger, `AverageValue` target **from the replica's measured capacity, not
+  from the engine's batch**: run 1 showed that 0.75 x `--max-num-seqs` sits
+  above what a replica holds inside the SLO (649 % and 538 % of the error
+  budget). The requests in flight at C1 kept the SLO in every job but saved
+  0-18 %; the operating point between the two is not yet chosen (open);
+  1-minute average; HPA scale-up at once, scale-down
   after 300 s; a **replica cap** (`maxReplicaCount`) equal to the pool sized
   for the peak, so the loop never spends more than the static pool would.
 - **When blind, hold the cap**: KEDA `fallback` after 3 failed reads
@@ -59,7 +67,8 @@ be read.
   change when a replica is added (selector) or removed (EPP drops it when it
   is no longer Ready).
 - A replica takes its cold start (90 s simulated, 101 s on an L4) before it
-  helps: the target leaves a quarter of the batch as headroom for that time.
+  helps: the target must leave headroom for that time, and run 1 shows what
+  happens when it does not.
 - With fallback, an outage of Prometheus costs up to the static pool for its
   length, never an SLO miss caused by a frozen count.
 - On EKS the same ScaledObject targets the operator's `FleetService` scale
