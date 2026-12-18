@@ -1,6 +1,6 @@
 # ADR 0007: What the platform does when something breaks, declared
 
-- Status: **proposed** (2026-12-18, ROADMAP R3, platform-notes D-0225);
+- Status: **accepted** (2026-12-18, ROADMAP R3, platform-notes D-0225);
   measured by [experiments/failure-scenarios](../../experiments/failure-scenarios/README.md)
 - Evidence: [failure-scenarios-2026-12-17](../evidence/failure-scenarios-2026-12-17.md),
   two runs of two jobs plus the bridge e2e twice: 17 of 20 pre-registered

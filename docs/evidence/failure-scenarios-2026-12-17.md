@@ -2,7 +2,7 @@
 
 Protocol and hypotheses: [experiments/failure-scenarios/README.md](../../experiments/failure-scenarios/README.md),
 written before any run (ROADMAP R3, platform-notes D-0220). Decision it informs:
-[ADR 0007](../adr/0007-declared-failure-behaviour.md) (proposed). Zero cloud cost:
+[ADR 0007](../adr/0007-declared-failure-behaviour.md) (accepted). Zero cloud cost:
 GitHub-hosted runners. A hypothesis holds if it holds in every job where it ran;
 for S2 the run of record is run 2 (amendment 1).
 

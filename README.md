@@ -521,7 +521,7 @@ Known and accepted for this project; each would be closed before production.
   scale-up in 15 s
   ([evidence](docs/evidence/slo-autoscaling-2026-12-16.md)).
 - Six failure scenarios behind that Gateway as one dry run on kind with
-  OTel, zero cost (ADR 0007, proposed; 17 of 20 pre-registered hypotheses
+  OTel, zero cost (ADR 0007, accepted; 17 of 20 pre-registered hypotheses
   hold in two runs of two jobs): a 3 x C1 burst is served from 240 s with
   no error; a lost GPU with a spare replica costs no request, without one
   the requests of the 93 s cold start are refused in 3 ms with 503; with
