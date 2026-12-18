@@ -1,0 +1,25 @@
+# agentgateway (ADR 0005) traces every request it serves to the in-cluster
+# trace backend, OTLP gRPC. clientSampling true: a request whose traceparent
+# is sampled (-01) is traced; parentNotSampled unset: a request that arrives
+# with -00 is not (the client's, the edge's, decision holds end to end, as
+# ../tracing H5). randomSampling false: a request with no traceparent is not
+# traced (every request of this bench carries one). Field names from
+# agentgateway v1.8.1 controller/api/v1alpha1/agentgateway (Tracing) and its
+# e2e testdata/otel/tracing.yaml.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: inference-gateway-tracing
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: inference-gateway
+  frontend:
+    tracing:
+      backendRef:
+        name: jaeger
+        port: 4317
+      protocol: GRPC
+      clientSampling: "true"
+      randomSampling: "false"

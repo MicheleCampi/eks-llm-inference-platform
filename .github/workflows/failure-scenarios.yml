@@ -1,0 +1,298 @@
+name: failure-scenarios
+
+# The six failure scenarios of the reference architecture 2027 (ROADMAP R3)
+# as one dry run on kind, on GitHub-hosted runners: zero cloud cost.
+# Protocol and hypotheses in experiments/failure-scenarios/README.md, results
+# in docs/evidence/. On every push to a pull request that touches the
+# experiment a smoke job runs the whole chain with short lengths (mechanics
+# only, no verdicts). The measurement, two jobs of the same protocol plus the
+# model-promotion-bridge e2e at its release tag (scenario 5), runs when the
+# pull request is labelled `measure` and on demand. It measures, it does not
+# gate.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - experiments/failure-scenarios/**
+      - .github/workflows/failure-scenarios.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  KIND_VERSION: v0.33.0
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+
+jobs:
+  smoke:
+    name: smoke (the chain with short lengths; mechanics only)
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    concurrency:
+      group: failure-scenarios-smoke-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      RATES: "0.5 0.75"
+      LADDER_S: "60"
+      SMOKE_C1: "0.75"
+      S0_S: "60"
+      S1_PRE: "60"
+      S1_BURST: "360"
+      S1_POST: "60"
+      S2_S: "120"
+      S3_PRE: "60"
+      S3_POST: "180"
+      S4_S: "420"
+      S4_AT: "120"
+      S4_DOWN: "90"
+      S6_IN: "60"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned tools (helm from inference-platform-ci; kind by SHA-256)
+        run: |
+          bash ci/install-tools.sh > /dev/null
+          echo "$PWD/.ci-bin" >> "$GITHUB_PATH"
+          curl -fsSLo /tmp/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          echo "$KIND_SHA256  /tmp/kind" | sha256sum -c -
+          sudo install /tmp/kind /usr/local/bin/kind
+      - name: kind node image by digest (anonymous Docker Hub pull, then mirror.gcr.io; kind skips its own pull)
+        run: |
+          . experiments/inference-gateway/versions.env
+          img=${KIND_NODE_IMAGE%@*}; dig=${KIND_NODE_IMAGE#*@}
+          for i in 1 2 3; do
+            DOCKER_CONFIG=$(mktemp -d) docker pull -q "$KIND_NODE_IMAGE" && break
+            DOCKER_CONFIG=$(mktemp -d) docker pull -q "mirror.gcr.io/${img%:*}@$dig" && docker tag "mirror.gcr.io/${img%:*}@$dig" "$img" && break
+            sleep $((20 * i))
+          done
+          docker image inspect "$KIND_NODE_IMAGE" --format '{{index .RepoDigests 0}}' 2>/dev/null || docker image inspect "$img" --format '{{.Id}} {{.RepoDigests}}'
+      - name: R2's bench, then OTel, objectives, Xid alert
+        run: bash experiments/failure-scenarios/run.sh up
+      - name: C1 (smoke ladder)
+        run: bash experiments/failure-scenarios/run.sh calibrate
+      - name: S0 OTel
+        run: bash experiments/failure-scenarios/run.sh s0
+      - name: S1 burst
+        run: bash experiments/failure-scenarios/run.sh s1
+      - name: S3 GPU lost, n2 then n1
+        run: |
+          bash experiments/failure-scenarios/run.sh s3 n2
+          bash experiments/failure-scenarios/run.sh s3 n1
+      - name: S4 observability down
+        run: bash experiments/failure-scenarios/run.sh s4
+      - name: S2 capacity exhausted, default then guardrail
+        run: |
+          bash experiments/failure-scenarios/run.sh s2 default
+          bash experiments/failure-scenarios/run.sh s2 guardrail
+      - name: Report before the teardown
+        if: always()
+        run: bash experiments/failure-scenarios/run.sh report || true
+      - name: Cluster state on failure
+        if: failure()
+        timeout-minutes: 3
+        run: |
+          k="kubectl --request-timeout=20s"
+          $k -n bench get pods,hpa,scaledobject,inferencepool,inferenceobjective,httproute,agentgatewaypolicy -o wide || true
+          $k -n bench get agentgatewaypolicy -o yaml || true
+          $k -n bench logs deploy/pool-a-epp --tail=80 || true
+          $k -n bench logs -l gateway.networking.k8s.io/gateway-name=inference-gateway --tail=60 || true
+          $k -n bench logs deploy/jaeger --tail=30 || true
+          $k -n bench get events --sort-by=.lastTimestamp | tail -60 || true
+      - name: S6 deadline (the watchdog, then this step ends)
+        run: bash experiments/failure-scenarios/run.sh s6
+      - name: S6 the watchdog's work, then a second one
+        run: bash experiments/failure-scenarios/run.sh s6check
+      - name: Report and mechanics check
+        working-directory: experiments/failure-scenarios
+        run: |
+          bash run.sh report >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY'
+          import json
+          v = json.load(open("results/verdicts.json"))
+          missing = [h for h, x in v.items() if x is None and h != "H5a"]
+          assert not missing, f"scenarios that produced no verdict: {missing}"
+          t = [json.loads(l) for l in open("results/s0.traces.jsonl")]
+          assert any(x["found"] for x in t), "no trace found at all"
+          print("smoke: every scenario ran to a verdict (smoke verdicts are not the protocol's)")
+          PY
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failure-scenarios-smoke
+          path: |
+            experiments/failure-scenarios/results/
+            !experiments/failure-scenarios/results/charts/
+          if-no-files-found: ignore
+
+  measure:
+    name: job ${{ matrix.job }} (S0-S4, S6)
+    if: github.event_name == 'workflow_dispatch' || (github.event.action == 'labeled' && github.event.label.name == 'measure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    concurrency:
+      group: failure-scenarios-measure-${{ github.ref }}-${{ matrix.job }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Runner
+        run: |
+          { lscpu | grep -E '^(Model name|CPU\(s\)):'; free -g | head -2; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Install pinned tools (helm from inference-platform-ci; kind by SHA-256)
+        run: |
+          bash ci/install-tools.sh > /dev/null
+          echo "$PWD/.ci-bin" >> "$GITHUB_PATH"
+          curl -fsSLo /tmp/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          echo "$KIND_SHA256  /tmp/kind" | sha256sum -c -
+          sudo install /tmp/kind /usr/local/bin/kind
+      - name: kind node image by digest (anonymous Docker Hub pull, then mirror.gcr.io; kind skips its own pull)
+        run: |
+          . experiments/inference-gateway/versions.env
+          img=${KIND_NODE_IMAGE%@*}; dig=${KIND_NODE_IMAGE#*@}
+          for i in 1 2 3; do
+            DOCKER_CONFIG=$(mktemp -d) docker pull -q "$KIND_NODE_IMAGE" && break
+            DOCKER_CONFIG=$(mktemp -d) docker pull -q "mirror.gcr.io/${img%:*}@$dig" && docker tag "mirror.gcr.io/${img%:*}@$dig" "$img" && break
+            sleep $((20 * i))
+          done
+      - name: R2's bench, then OTel, objectives, Xid alert
+        run: bash experiments/failure-scenarios/run.sh up
+      - name: C1 by R2's rule
+        run: bash experiments/failure-scenarios/run.sh calibrate
+      - name: S0 OTel
+        run: bash experiments/failure-scenarios/run.sh s0
+      - name: S1 burst
+        run: bash experiments/failure-scenarios/run.sh s1
+      - name: S3 GPU lost, n2 then n1
+        run: |
+          bash experiments/failure-scenarios/run.sh s3 n2
+          bash experiments/failure-scenarios/run.sh s3 n1
+      - name: S4 observability down
+        run: bash experiments/failure-scenarios/run.sh s4
+      - name: S2 capacity exhausted, default then guardrail
+        run: |
+          bash experiments/failure-scenarios/run.sh s2 default
+          bash experiments/failure-scenarios/run.sh s2 guardrail
+      - name: Cluster state on failure
+        if: failure()
+        timeout-minutes: 3
+        run: |
+          k="kubectl --request-timeout=20s"
+          $k -n bench get pods,hpa,scaledobject,inferencepool,inferenceobjective,agentgatewaypolicy -o wide || true
+          $k -n bench logs deploy/pool-a-epp --tail=80 || true
+          $k -n bench get events --sort-by=.lastTimestamp | tail -60 || true
+      - name: S6 deadline (the watchdog, then this step ends)
+        if: always()
+        run: bash experiments/failure-scenarios/run.sh s6
+      - name: S6 the watchdog's work, then a second one
+        if: always()
+        run: bash experiments/failure-scenarios/run.sh s6check
+      - name: Report
+        if: always()
+        working-directory: experiments/failure-scenarios
+        run: |
+          bash run.sh report || true
+          cat results/report.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failure-scenarios-job-${{ matrix.job }}
+          path: |
+            experiments/failure-scenarios/results/
+            !experiments/failure-scenarios/results/charts/
+          if-no-files-found: ignore
+
+  rollback:
+    name: S5 rollback (model-promotion-bridge e2e at v0.4.0)
+    if: github.event_name == 'workflow_dispatch' || (github.event.action == 'labeled' && github.event.label.name == 'measure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    permissions:
+      contents: read
+      # The bridge's e2e signs its staged weights keyless (Sigstore) with this
+      # workflow's OIDC identity and verifies them against it.
+      id-token: write
+    env:
+      BRIDGE_TAG: v0.4.0
+      BRIDGE_COMMIT: 0341ebcb640143c558d14ce15e3947a91016d73e
+      # The bridge's own pins at that tag (.github/workflows/e2e.yml).
+      OMS_IMAGE: ghcr.io/sigstore/model-transparency-cli:v1.1.1-minimal@sha256:edeb1f13e622daceddae2e4e3d54d74284455191efb213f741532aa3cffe37c0
+      PLATFORM_CI_TAG: v0.6.0
+      PLATFORM_CI_COMMIT: ca4df9269dcdf2e7b05902769da6520f47937149
+      # The job holds an OIDC token (for Sigstore only: it assumes no AWS
+      # role); ci/check-account-mask.py asks every such job to mask the
+      # account id from its start (dr-rebuild.yml does the same).
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+    steps:
+      - name: Account id masked from job start (secret AWS_ACCOUNT_ID)
+        run: |
+          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo "::error::secret AWS_ACCOUNT_ID missing or not 12 digits: an OIDC job must mask the account id from its start"; exit 1; }
+      - name: The bridge at its release tag (commit checked)
+        run: |
+          git init -q bridge
+          git -C bridge fetch -q --depth 1 https://github.com/MicheleCampi/model-promotion-bridge.git "refs/tags/$BRIDGE_TAG:refs/tags/$BRIDGE_TAG"
+          got=$(git -C bridge rev-parse --verify -q "refs/tags/$BRIDGE_TAG^{commit}")
+          [ "$got" = "$BRIDGE_COMMIT" ] || { echo "::error::bridge $BRIDGE_TAG resolves to $got, not $BRIDGE_COMMIT"; exit 1; }
+          git -C bridge checkout -q "$BRIDGE_COMMIT"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: bridge/go.mod
+          cache: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Install pinned tools (kind and helm by SHA-256)
+        working-directory: bridge
+        run: |
+          curl -fsSLo /tmp/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          echo "$KIND_SHA256  /tmp/kind" | sha256sum -c -
+          sudo install /tmp/kind /usr/local/bin/kind
+          P=/tmp/platform-ci
+          git init -q "$P"
+          git -C "$P" fetch -q --depth 1 https://github.com/MicheleCampi/inference-platform-ci.git "refs/tags/$PLATFORM_CI_TAG:refs/tags/$PLATFORM_CI_TAG"
+          got=$(git -C "$P" rev-parse --verify -q "refs/tags/$PLATFORM_CI_TAG^{commit}")
+          [ "$got" = "$PLATFORM_CI_COMMIT" ] || { echo "::error::inference-platform-ci $PLATFORM_CI_TAG resolves to $got"; exit 1; }
+          git -C "$P" checkout -q "$PLATFORM_CI_COMMIT"
+          bash "$P/install.sh" "$PWD/.ci-bin" "$P/tools.lock" helm
+          echo "$PWD/.ci-bin" >> "$GITHUB_PATH"
+          python3 -m venv /tmp/w && /tmp/w/bin/pip install -q -r hack/e2e/requirements.txt
+      - name: Build the controller image at the tag
+        working-directory: bridge
+        run: docker build -t model-promotion-bridge:e2e .
+      - name: The bridge's scenarios (H1-H7, its own pass lines)
+        working-directory: bridge
+        env:
+          SPY: /tmp/w/bin/python
+        run: bash hack/e2e/run.sh all 2>&1 | tee /tmp/bridge-e2e.log
+      - name: H5a, H5b (README S5)
+        if: always()
+        run: |
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import re
+          log = open("/tmp/bridge-e2e.log").read()
+          h3 = re.search(r"H3 control (holds|refuted)", log)
+          h4 = re.search(r"H4 control (holds|refuted) in (\d+)s", log)
+          a = h3 and h3.group(1) == "holds"
+          b = h4 and h4.group(1) == "holds" and int(h4.group(2)) <= 600
+          print("## S5 rollback (bridge e2e at v0.4.0)\n")
+          print(f"| H5a | tampered revision never serves (bridge H3) | {'holds' if a else '**refuted**'} | {h3.group(0) if h3 else 'no H3 line'} |")
+          print(f"| H5b | rollback under traffic <= 600 s (bridge H4) | {'holds' if b else '**refuted**'} | {h4.group(0) if h4 else 'no H4 line'} |")
+          PY
+          cat bridge/hack/e2e/results/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: failure-scenarios-s5-bridge
+          path: |
+            bridge/hack/e2e/results/
+            !bridge/hack/e2e/results/*/model/
+            !bridge/hack/e2e/results/*.tgz
+          if-no-files-found: ignore
