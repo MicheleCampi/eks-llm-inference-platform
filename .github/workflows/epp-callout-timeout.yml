@@ -1,0 +1,82 @@
+name: epp-callout-timeout
+
+# F1 of R3 isolated (D-0226): a request held in the EPP's flow-control queue
+# past 10 s reaches the client as 500 through agentgateway. On kind, on a
+# GitHub-hosted runner: zero cloud cost. Protocol and hypotheses in
+# experiments/epp-callout-timeout/README.md, results in docs/evidence/. Runs
+# when the experiment changes and on demand; it measures, it does not gate.
+
+on:
+  pull_request:
+    paths:
+      - experiments/epp-callout-timeout/**
+      - .github/workflows/epp-callout-timeout.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: epp-callout-timeout-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KIND_VERSION: v0.33.0
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+
+jobs:
+  run:
+    name: EPP queue wait vs agentgateway's policy-call timeout
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned tools (helm from inference-platform-ci; kind by SHA-256)
+        run: |
+          bash ci/install-tools.sh > /dev/null
+          echo "$PWD/.ci-bin" >> "$GITHUB_PATH"
+          curl -fsSLo /tmp/kind "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          echo "$KIND_SHA256  /tmp/kind" | sha256sum -c -
+          sudo install /tmp/kind /usr/local/bin/kind
+      - name: kind node image by digest (anonymous Docker Hub pull, then mirror.gcr.io; kind skips its own pull)
+        run: |
+          . experiments/inference-gateway/versions.env
+          img=${KIND_NODE_IMAGE%@*}; dig=${KIND_NODE_IMAGE#*@}
+          for i in 1 2 3; do
+            DOCKER_CONFIG=$(mktemp -d) docker pull -q "$KIND_NODE_IMAGE" && break
+            DOCKER_CONFIG=$(mktemp -d) docker pull -q "mirror.gcr.io/${img%:*}@$dig" && docker tag "mirror.gcr.io/${img%:*}@$dig" "$img" && break
+            sleep $((20 * i))
+          done
+      - name: R1's bench, pool A at 1 replica
+        run: bash experiments/epp-callout-timeout/run.sh up
+      - name: Arms (TTL 5 s; TTL 30 s without, then with the policy; FailOpen with the policy)
+        run: for a in ttl5 ttl30 ttl30-policy failopen-policy; do bash experiments/epp-callout-timeout/run.sh arm $a; done
+      - name: Report
+        if: always()
+        run: |
+          bash experiments/epp-callout-timeout/run.sh report || true
+          cat experiments/epp-callout-timeout/results/report.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Cluster state on failure
+        if: failure()
+        timeout-minutes: 3
+        run: |
+          k="kubectl --request-timeout=20s"
+          $k -n bench get pods,svc,deploy,agentgatewaypolicy,inferencepool -o wide || true
+          $k -n bench get agentgatewaypolicy -o yaml || true
+          $k -n agentgateway-system logs deploy/agentgateway --tail=120 || true
+          $k -n bench logs -l gateway.networking.k8s.io/gateway-name=inference-gateway --tail=120 || true
+          $k -n bench logs deploy/pool-a-epp --tail=80 || true
+          $k -n bench get events --sort-by=.lastTimestamp | tail -40 || true
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: epp-callout-timeout
+          path: |
+            experiments/epp-callout-timeout/results/*.jsonl
+            experiments/epp-callout-timeout/results/*.log
+            experiments/epp-callout-timeout/results/*.yaml
+            experiments/epp-callout-timeout/results/report.md
+          if-no-files-found: ignore

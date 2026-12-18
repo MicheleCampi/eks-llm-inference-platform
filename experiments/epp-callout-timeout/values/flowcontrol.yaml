@@ -1,0 +1,41 @@
+# EPP config of every arm: the chart's default scorers (v1.1.0) plus flow
+# control with one in-flight request per replica, so that with one replica a
+# burst of N requests queues in the EPP. defaultRequestTTL is __TTL__, filled
+# by run.sh per arm. No InferenceObjective: every request is in the default
+# band. Same flow-control path as experiments/failure-scenarios guardrail.
+router:
+  epp:
+    pluginsConfigFile: flowcontrol.yaml
+    pluginsCustomConfig:
+      flowcontrol.yaml: |
+        apiVersion: llm-d.ai/v1
+        kind: EndpointPickerConfig
+        featureGates: ["flowControl"]
+        plugins:
+        - type: queue-scorer
+        - type: kv-cache-utilization-scorer
+        - type: prefix-cache-scorer
+        - type: metrics-data-source
+          parameters:
+            scheme: "http"
+            path: "/metrics"
+            insecureSkipVerify: true
+        - type: core-metrics-extractor
+        - type: concurrency-detector
+          parameters:
+            concurrencyMode: requests
+            maxConcurrency: 1
+            headroom: 0.0
+        schedulingProfiles:
+        - name: default
+          plugins:
+          - pluginRef: queue-scorer
+            weight: 2
+          - pluginRef: kv-cache-utilization-scorer
+            weight: 2
+          - pluginRef: prefix-cache-scorer
+            weight: 3
+        flowControl:
+          saturationDetector:
+            pluginRef: concurrency-detector
+          defaultRequestTTL: __TTL__
