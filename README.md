@@ -532,7 +532,11 @@ Known and accepted for this project; each would be closed before production.
   interactive good from 4 % to 43 % at 3x capacity but not to 90 %, and its
   queued refusals reach the client as 500 from the gateway, not 429; the
   EPP's trace exporter takes up to a minute to reconnect
-  ([evidence](docs/evidence/failure-scenarios-2026-12-17.md)).
+  ([evidence](docs/evidence/failure-scenarios-2026-12-17.md)). The 500s
+  explained the next day: agentgateway gives up on the EPP after a 10 s
+  default while it holds a request in its queue; a timeout policy on the
+  EPP Service restores the EPP's 429 and keeps fail-open (2 runs on kind,
+  [evidence](docs/evidence/epp-callout-timeout-2026-12-18.md)).
 - SLO under a replayed public Azure LLM trace (2023, conv and code, 20
   minutes around the busiest minute), on kind at zero cost: at 60 % of
   measured capacity the bursts break a 99 % SLO in every arm, half of the

@@ -63,10 +63,14 @@ threshold written in advance.
 - R4 runbook: S1, S3 (with and without N+1, where quota allows), S4 and S6
   are re-run on the L4 with these thresholds; S2 only with the default
   admission.
-- Open: F1 (a run with a batch TTL other than 10 s separates the EPP's TTL
-  path from a limit on the gateway side; then an issue upstream, with the
-  repro, where it belongs); the EPP exporter's reconnect (moot behind a
-  collector, measured again in R4).
+- Open: the EPP exporter's reconnect (moot behind a collector, measured
+  again in R4).
+- F1 explained 2026-12-18 (D-0226,
+  [evidence](../evidence/epp-callout-timeout-2026-12-18.md)): agentgateway's
+  10 s fallback timeout on policy calls, not the EPP. The decision above does
+  not change; flow control behind agentgateway, if adopted later, needs an
+  `AgentgatewayPolicy` with `backend.http.requestTimeout` on the EPP Service
+  above the longest TTL.
 - N+1 costs one replica per pool all the time: on an L4 about 0.64 EUR/h. That
   is the price of "a lost GPU costs no request"; a pool without it declares
   "one cold start of 503s" instead.

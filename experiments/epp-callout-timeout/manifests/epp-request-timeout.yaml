@@ -1,0 +1,23 @@
+# The remedy under test (F1, D-0226): agentgateway bounds every policy call,
+# the endpoint-picker ext_proc stream included, by a 10 s fallback until the
+# callee's first gRPC response headers (agentgateway v1.8.1,
+# crates/agentgateway/src/proxy/httpproxy.rs internal_call_with_policies).
+# The EPP sends nothing while a request waits in its flow-control queue, so a
+# wait past 10 s ends as 500 "external processing failed". A backend policy
+# on the EPP Service overrides the fallback (backend.http.requestTimeout);
+# since agentgateway #4157 (v1.8.0) the InferencePool's endpointPickerRef
+# makes that Service attachable (issue #4146). 300 s = the HTTPRoute request
+# timeout of the llm-d-router-gateway chart: the EPP wait is part of the
+# request and never outlives it. run.sh fills __EPP_SERVICE__ from the pool.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: epp-request-timeout
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: __EPP_SERVICE__
+  backend:
+    http:
+      requestTimeout: 300s
