@@ -520,6 +520,19 @@ Known and accepted for this project; each would be closed before production.
   request stayed good; a DCGM signal with the exporter's pod labels drove a
   scale-up in 15 s
   ([evidence](docs/evidence/slo-autoscaling-2026-12-16.md)).
+- Six failure scenarios behind that Gateway as one dry run on kind with
+  OTel, zero cost (ADR 0007, proposed; 17 of 20 pre-registered hypotheses
+  hold in two runs of two jobs): a 3 x C1 burst is served from 240 s with
+  no error; a lost GPU with a spare replica costs no request, without one
+  the requests of the 93 s cold start are refused in 3 ms with 503; with
+  Prometheus and the trace backend down for 3 minutes every request stays
+  good and TTFT is unchanged; a tampered model never serves and the
+  rollback loses none; a detached watchdog deletes the cluster 0.4 s after
+  its deadline. Refuted and kept: the flow-control guardrail lifts
+  interactive good from 4 % to 43 % at 3x capacity but not to 90 %, and its
+  queued refusals reach the client as 500 from the gateway, not 429; the
+  EPP's trace exporter takes up to a minute to reconnect
+  ([evidence](docs/evidence/failure-scenarios-2026-12-17.md)).
 - SLO under a replayed public Azure LLM trace (2023, conv and code, 20
   minutes around the busiest minute), on kind at zero cost: at 60 % of
   measured capacity the bursts break a 99 % SLO in every arm, half of the
