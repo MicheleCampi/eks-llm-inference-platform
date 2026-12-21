@@ -429,7 +429,10 @@ def analyze(a):
         L = PAGE_ALERTS.get(x.get("alert", ""))
         if p and L:
             c = window_counts(rows, missing, p - L, p)
-            row["budget_spent_long_window"] = spent(c, "latency" if x.get("slo") == "latency" else "availability")
+            # The slo label of the alert, when known; without it (IRM's list does not
+            # show it), the larger of the two: either rule may have fired.
+            slos = [x["slo"]] if x.get("slo") in ("latency", "availability") else ["availability", "latency"]
+            row["budget_spent_long_window"] = max(spent(c, k) or 0 for k in slos)
         inc_rows.append(row)
     R["incidents"] = inc_rows
 
