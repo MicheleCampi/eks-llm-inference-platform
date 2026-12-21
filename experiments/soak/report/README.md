@@ -4,8 +4,11 @@ Written 2026-12-19, during the soak and before any of its data was read. The
 scripts turn the protocol (`../README.md`) into code so that the report is a
 run, not a set of choices made after seeing the numbers. Nothing here runs on
 the soak host or changes the soak: the host stays on tag v2.10.6 and these
-files are not part of what it runs. The evidence file the run fills is
-[`docs/evidence/soak-2026-12-11.md`](../../../docs/evidence/soak-2026-12-11.md).
+files are not part of what it runs. The evidence file the run fills,
+`docs/evidence/soak-2026-12-11.md`, is added after the end by the pull request
+that fills it (its skeleton is in commit a421e1c of eks pull request #160);
+the weekly reports in `docs/soak/reports/` come from the same script with
+`--until`.
 
 | File | What it does |
 |---|---|

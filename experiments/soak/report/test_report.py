@@ -169,6 +169,7 @@ class AnalyzeTest(unittest.TestCase):
         self.assertFalse(R["complete"])
         self.assertTrue(R["hypotheses"]["H1"]["verdict"].startswith("not judged"))
         self.assertEqual(R["total"]["requests"], 1008)
+        self.assertEqual(R["budget_requests"]["requests_14d"], 2016)  # from the schedule, not week 1 alone
 
 
 class ExportTest(unittest.TestCase):
