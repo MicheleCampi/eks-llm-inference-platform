@@ -281,7 +281,7 @@ def analyze(a):
     rows = load_requests(a.data, start, end)
     offs = load_schedule(a.schedule) if a.schedule else None
     missing = not_sent(rows, offs, start, end) if offs else []
-    inj = load_chaos(a.chaos_log)
+    inj = {k: v for k, v in load_chaos(a.chaos_log).items() if start <= v["start"] < end}  # --until cuts these too
     incidents = load_incidents(a.incidents)
     R = {"generated_utc": utc(dt.datetime.now(dt.timezone.utc).timestamp()), "start_utc": utc(start),
          "end_utc": utc(end), "complete": end >= start + DAYS * DAY, "schedule_used": bool(a.schedule)}
