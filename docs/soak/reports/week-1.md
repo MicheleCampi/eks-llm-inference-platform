@@ -74,11 +74,16 @@ the host and touches nothing on it.
 
 ## What we learned, what changes next week
 
-1. **The pager worked, the person did not answer.** Five pages reached the
-   phone in on-call hours and none was acknowledged; H6 asks for an
-   acknowledgement within 30 minutes. From now on every page is
-   acknowledged in the IRM app and opens `docs/soak/incidents/INC-NNN.md`.
-   Owner: Michele.
+1. **The pager worked; the instruction never reached the person on call.**
+   Five pages reached the phone in on-call hours and none was acknowledged.
+   The first line of `docs/runbooks/soak.md` says to acknowledge every page
+   in the IRM app, and the protocol makes that the MTTA, but the person on
+   call was never briefed on it before the start and did not know it was
+   expected (his account, 21 December): the instruction was written, not
+   handed over. A gap of the on-call onboarding, not a slow answer
+   (corrected 21 December). From now on every page is acknowledged in the
+   IRM app and opens `docs/soak/incidents/INC-NNN.md`. H6 is still judged as
+   written: week 1's pages count as not acknowledged. Owner: Michele.
 2. **Postmortems owed** for INC-001 to INC-005 (two events, C9 and C6). They
    are already past H6's 72 hours; they are written anyway, before the end.
    Owner: Michele, drafts by Claude.
