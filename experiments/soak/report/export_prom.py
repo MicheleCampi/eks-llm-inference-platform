@@ -45,6 +45,11 @@ QUERIES = {
     "vllm_preemptions_1h": ('sum(increase(vllm:num_preemptions_total[1h]))', 3600),
     "driver_inflight": ("soak_inflight_requests", 60),
     "probe_errors_1h": ('sum(increase(soak_probe_total{outcome="error"}[1h]))', 3600),
+    # Added 23 December for INC-004: was the host's CPU saturated during C6?
+    # Every container's cores, to be summed against the VM's 16 vCPU, and the
+    # scrape targets' up, to see which ones went missing (INC-003).
+    "cpu_by_container": ('sum by (namespace, container) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))', 60),
+    "scrape_up": ('up', 60),
 }
 
 

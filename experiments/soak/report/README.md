@@ -50,6 +50,15 @@ read -rs -p "metrics:read token: " GC_PROM_READ_TOKEN; export GC_PROM_READ_TOKEN
 python3 -I experiments/soak/report/export_prom.py --from 2026-12-11T22:00:00Z --to 2026-12-25T22:00:00Z --out ~/soak-report/prom
 ```
 
+`cpu_by_container` and `scrape_up` were added on 23 December, after the first
+run, for INC-003 and INC-004 (was the host's CPU saturated during C6?). The
+run after the end copies them from the start too, with `--only`; the data of
+16 December evening leaves Grafana Cloud on 30 December:
+
+```bash
+python3 -I experiments/soak/report/export_prom.py --only cpu_by_container,scrape_up --from 2026-12-11T22:00:00Z --to 2026-12-25T22:00:00Z --out ~/soak-report/prom
+```
+
 ## After the end (25 December 22:00 UTC)
 
 Copy the files off the host (read-only: `scp` reads, nothing on the host
