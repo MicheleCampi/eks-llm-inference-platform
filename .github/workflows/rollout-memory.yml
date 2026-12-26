@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [A, P, Q]
+        arm: [A, P, Q, R]
         rep: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.reps) || (github.event.action == 'labeled' && '[1, 2, 3]') || '[0]') }}
     env:
       OUT: ${{ github.workspace }}/out/${{ matrix.arm }}-${{ matrix.rep }}
@@ -62,7 +62,7 @@ jobs:
       - name: kind as the soak, operator v0.24.0, twin, driver
         run: bash experiments/rollout-memory/run.sh up
       - name: Steady state, copy size, VM limit
-        run: bash experiments/rollout-memory/run.sh steady
+        run: bash experiments/rollout-memory/run.sh steady ${{ matrix.arm }}
       - name: Arm ${{ matrix.arm }}
         run: bash experiments/rollout-memory/run.sh arm ${{ matrix.arm }}
       - name: The promotion (one rollout)

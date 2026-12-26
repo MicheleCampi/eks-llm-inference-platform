@@ -60,7 +60,7 @@ def run_metrics(run):
     end = text(os.path.join(run, "rollout-end"))
     t1 = float(end) if end else None
     post = float(p.get("POST_S", "60"))
-    copies, full, ready_min, full4_s, peak_vm, last_t = 0, 0, None, 0.0, 0, None
+    copies, full, ready_min, run4_s, peak_vm, last_t = 0, 0, None, 0.0, 0, None
     uid_names, restarts = {}, {}
     for s in samples:
         peak_vm = max(peak_vm, s.get("vm") or 0)
@@ -74,8 +74,8 @@ def run_metrics(run):
         n_run = sum(1 for q in pods if q["running"])
         n_full = sum(1 for q in pods if q["running"] and (q.get("mem") or 0) >= full_bytes)
         copies, full = max(copies, n_run), max(full, n_full)
-        if n_full >= 4 and last_t is not None:
-            full4_s += s["t"] - last_t
+        if n_run >= 4 and last_t is not None:
+            run4_s += s["t"] - last_t
         if s["t"] >= t0 and (t1 is None or s["t"] <= t1):
             r = sum(1 for q in pods if q["ready"] and not q["deleting"])
             ready_min = r if ready_min is None else min(ready_min, r)
@@ -106,7 +106,7 @@ def run_metrics(run):
     return {
         "run": os.path.basename(os.path.normpath(run)), "arm": text(os.path.join(run, "arm"), "?"),
         "sizes": json.loads(text(os.path.join(run, "sizes.json"), "{}") or "{}"),
-        "copies_max": copies, "full_max": full, "full4_s": round(full4_s, 1),
+        "copies_max": copies, "full_max": full, "run4_s": round(run4_s, 1),
         "ready_min": ready_min, "rollout_s": round(t1 - t0, 1) if t1 else None,
         "oom_kills": int(ev.get("oom_kill", 0)), "victims": vic,
         "first_victim_model": vic[0]["model"] if vic else None,
@@ -122,29 +122,32 @@ def verdicts(runs):
     by = {}
     for r in runs:
         by.setdefault(r["arm"], []).append(r)
-    a, p, q = by.get("A", []), by.get("P", []), by.get("Q", [])
+    a, p, q, rr = by.get("A", []), by.get("P", []), by.get("Q", []), by.get("R", [])
     h = {}
-    h["H1"] = bool(a) and all(r["full_max"] == 4 and r["full4_s"] >= 30 for r in a)
+    h["H1"] = bool(a) and all(r["copies_max"] >= 4 and r["run4_s"] >= 30 for r in a)
     h["H2"] = bool(a) and all(r["oom_kills"] >= 1 and r["errors"] >= 1 and r["first_victim_model"] is False for r in a)
-    h["H3"] = bool(p) and all(r["full_max"] == 4 for r in p) and \
+    h["H3"] = bool(p) and all(r["copies_max"] >= 4 for r in p) and \
         sum(1 for r in p if r["oom_kills"] >= 1 or r["errors"] >= 1) >= min(2, len(p))
-    h["H4"] = bool(q) and all(r["copies_max"] <= 3 and r["oom_kills"] == 0 and r["errors"] == 0
-                              and (r["ready_min"] or 0) >= 2 for r in q)
-    h["H5"] = bool(q) and all(r["rollout_s"] is not None and r["rollout_s"] <= 600 and len(r["nodes_end"]) == 2
-                              and r["service_phase"] == "Ready" for r in q)
+    h["H4"] = bool(q) and bool(rr) and all(r["copies_max"] <= 3 and r["oom_kills"] == 0 and r["errors"] == 0
+                                           and (r["ready_min"] or 0) >= 2 for r in q + rr)
+    h["H5"] = bool(rr) and all(r["rollout_s"] is not None and r["rollout_s"] <= 600 and len(r["nodes_end"]) == 2
+                               and r["service_phase"] == "Ready" for r in rr)
+    h["Q runs ending on one node (reported, no rule)"] = sum(1 for r in q if len(r["nodes_end"]) == 1)
     med = {k: statistics.median([r["rollout_s"] for r in v if r["rollout_s"] is not None] or [0]) for k, v in by.items()}
     return h, med
 
 
 def markdown(runs, h, med):
-    rows = ["| Run | Arm | Copies max (full) | s with 4 full | Ready min | OOM kills | First victim | Errors | Rollout s | Nodes at end |",
-            "|---|---|---|---|---|---|---|---|---|---|"]
+    rows = ["| Run | Arm | Copies running max (full) | s with 4 running | Ready min | OOM kills | Victims | Model restarts | Errors | Rollout s | Nodes at end | Service |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in sorted(runs, key=lambda r: (r["arm"], r["run"])):
-        fv = r["victims"][0]["task"] if r["victims"] else "none"
-        rows.append(f"| {r['run']} | {r['arm']} | {r['copies_max']} ({r['full_max']}) | {r['full4_s']} | {r['ready_min']} | "
-                    f"{r['oom_kills']} | {fv} | {r['errors']} {r['errors_by_kind'] or ''} | {r['rollout_s']} | {len(r['nodes_end'])} |")
+        names = [v["task"] for v in r["victims"]]
+        fv = ", ".join(dict.fromkeys(names)) if names else "none"
+        rows.append(f"| {r['run']} | {r['arm']} | {r['copies_max']} ({r['full_max']}) | {r['run4_s']} | {r['ready_min']} | "
+                    f"{r['oom_kills']} | {fv} | {r['model_restarts']} | {r['errors']} {r['errors_by_kind'] or ''} | {r['rollout_s']} | "
+                    f"{len(r['nodes_end'])} | {r['service_phase']} |")
     rows.append("")
-    rows += [f"- {k}: {'holds' if v else 'refuted'}" for k, v in h.items()]
+    rows += [f"- {k}: {v if not isinstance(v, bool) else ('holds' if v else 'refuted')}" for k, v in h.items()]
     rows.append(f"- Median rollout seconds by arm: {med}")
     return "\n".join(rows) + "\n"
 

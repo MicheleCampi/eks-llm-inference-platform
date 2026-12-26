@@ -183,3 +183,42 @@ objects.
   promotion on the host goes below 2 GB.
 - Either way the result goes into the second soak's protocol as a proposal
   to Michele; this experiment does not change that protocol.
+
+## Amendments
+
+1. **2026-12-26, after the smoke runs of each arm and before any measured
+   run.** The smoke runs (workflow run 51992359103, one per arm, count for
+   nothing) found two things; this amendment acts on both, and replaces the
+   hypothesis table above where they differ.
+   - **H1 and H3 could not hold by construction.** The VM holds 3.5 copies,
+     so four *full* copies can never coexist: smoke A had four copies
+     running at once and at most three full, with 11 OOM kills. What the
+     mechanism predicts is four copies **running** (containers up) at once.
+     H1 now holds if in every A run four model copies run at once for at
+     least 30 s; H3 asks for four running copies in every P run (and still
+     an OOM kill or a client error in at least 2 of 3). "Full" stays in the
+     table as reported data.
+   - **The quota alone can lose the zone spread.** Smoke Q held three
+     copies, 0 OOM kills, 0 errors, two Ready replicas throughout, and
+     ended with **both replicas on one node**. The scheduler's spread does
+     not count a terminating pod (`countPodsMatchSelector`, "Bypass
+     terminating Pod", kubernetes #87621), and the constraint is only a
+     filter (`DoNotSchedule` has no score). Without the quota the second new
+     copy is created while the old one still holds its node's CPU and
+     memory, so resource scoring sends it to the other node; with the quota
+     it is created after the old copy has left, both nodes tie, and either
+     can win. One replica per zone is part of the service's design
+     (`zoneSpread: Required`), so this is a defect of the candidate, found
+     before measuring. **New arm R** = arm Q plus `matchLabelKeys:
+     [pod-template-hash]` on the operator's spread constraint
+     (`manifests/spread-patch.yaml`, server-side apply under its own field
+     manager, before the steady state): the spread then counts only pods of
+     the incoming pod's revision, so the second new copy must go to the zone
+     the first one is not in. Not standard, said here: a field patched into
+     an object the operator owns; the standard way is the operator setting
+     `matchLabelKeys` itself (one field in `src/main.rs`, a change to
+     vllm-coldstart-operator, outside this experiment).
+   - Arms are now A, P, Q, R, three runs each. **H4** must hold in every Q
+     **and** every R run. **H5** is judged on **R** only. For Q the number
+     of runs that end on one node is reported, with no rule (two equal
+     choices: about half is expected). The decision for 13 January uses R.

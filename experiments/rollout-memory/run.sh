@@ -5,8 +5,9 @@
 #   run.sh vm               docker puts every container under one cgroup, the "VM"
 #   run.sh up               kind as the soak (control plane, system, two model workers),
 #                           operator v0.24.0 (signature + SHA-256), twin image, driver
-#   run.sh steady           S0, then the VllmService (2 replicas), S2 and the copy size C
-#   run.sh arm A|P|Q        the VM's memory limit; P adds node limits, Q the quota
+#   run.sh steady ARM       S0, then the VllmService (2 replicas), S2 and the copy size C;
+#                           arm R first adds matchLabelKeys to the spread (amendment 1)
+#   run.sh arm A|P|Q|R      the VM's memory limit; P adds node limits, Q and R the quota
 #   run.sh rollout          sampler on, the promotion (new pod template), wait, sampler off
 #   run.sh collect          kernel log, events, objects, driver log into $OUT
 # Everything goes to $OUT (default results/run). Nothing here costs money.
@@ -104,6 +105,15 @@ steady)
   sed "s|__TWIN_IMAGE__|$TWIN_IMAGE|; s|__TWIN_MIB__|$TWIN_MIB|; s|__TWIN_MEM_S__|$TWIN_MEM_S|; s|__TWIN_READY_S__|$TWIN_READY_S|; s|__TWIN_LIMIT__|$TWIN_LIMIT|; s|__REV__|A|" \
     "$HERE/manifests/vllmservice.yaml" | k apply -f - >/dev/null
   wait_for "2 replicas Ready" 600 sh -c "[ \"\$(kubectl --context kind-$CLUSTER -n $NS get deploy qwen -o jsonpath='{.status.readyReplicas}')\" = 2 ]"
+  if [ "${2:-}" = R ]; then
+    # Amendment 1: the spread counts only pods of the same revision, so the
+    # second new copy must go to the other zone. Server-side apply under a
+    # field manager of its own: the operator's forced apply owns the other
+    # fields of the constraint and leaves this one (checked in collect).
+    k apply --server-side --field-manager=rollout-memory -f "$HERE/manifests/spread-patch.yaml" >/dev/null
+    wait_for "spread rollout done" 900 sh -c "[ \"\$(kubectl --context kind-$CLUSTER -n $NS get deploy qwen -o jsonpath='{.metadata.generation}/{.status.observedGeneration} {.status.updatedReplicas}/{.status.readyReplicas}/{.status.replicas}')\" = \"\$(kubectl --context kind-$CLUSTER -n $NS get deploy qwen -o jsonpath='{.metadata.generation}/{.metadata.generation}') 2/2/2\" ] && [ \"\$(kubectl --context kind-$CLUSTER -n $NS get pods -l app=qwen --no-headers | wc -l)\" = 2 ]"
+    say "spread: $(k -n "$NS" get deploy qwen -o jsonpath='{.spec.template.spec.topologySpreadConstraints}')"
+  fi
   sleep 60
   s2=$(settle 20)
   python3 -I - "$s0" "$s2" "$OUT/sizes.json" <<'EOF'
@@ -138,7 +148,7 @@ arm)
       say "node $n: memory.current $cur, limit $lim"
     done
     ;;
-  Q)
+  Q|R)
     sed "s|__QUOTA__|$QUOTA_MEMORY|" "$HERE/manifests/quota.yaml" | k apply -f - >/dev/null
     say "quota: $(k -n "$NS" get resourcequota model-copies -o jsonpath='{.status.used.requests\.memory} used of {.status.hard.requests\.memory}')"
     ;;
@@ -167,7 +177,10 @@ collect)
   cat "$(vm_dir)/memory.peak" > "$OUT/vm-memory.peak" 2>/dev/null || true
   k get events -A --sort-by=.lastTimestamp -o wide > "$OUT/events.txt" 2>&1 || true
   k get pods -A -o json > "$OUT/pods.json" 2>&1 || true
-  k -n "$NS" get deploy qwen -o json > "$OUT/deploy.json" 2>&1 || true
+  k -n "$NS" get deploy qwen -o json --show-managed-fields > "$OUT/deploy.json" 2>&1 || true
+  say "spread at the end: $(k -n "$NS" get deploy qwen -o jsonpath='{.spec.template.spec.topologySpreadConstraints}' 2>&1)"
+  say "model pods at the end: $(k -n "$NS" get pods -l app=qwen -o jsonpath='{range .items[*]}{.metadata.name}@{.spec.nodeName} {end}' 2>&1)"
+  say "OOM victims (kernel): $(grep -o 'oom-kill:.*task=[^,]*' "$OUT/kernel.txt" 2>/dev/null | sed 's/.*task=//' | sort | uniq -c | tr -s ' ' | paste -sd',' -)"
   k -n "$NS" get vllmservice qwen -o json > "$OUT/vllmservice.json" 2>&1 || true
   k -n "$NS" get resourcequota -o json > "$OUT/quota.json" 2>&1 || true
   docker cp "$CLUSTER-worker:/data/driver.jsonl" "$OUT/driver.jsonl" 2>>"$LOG" || true

@@ -38,7 +38,7 @@ class Synthetic(unittest.TestCase):
             self.write(d, "driver.jsonl", "\n".join(json.dumps({"t": 110 + i, "ok": i % 4 != 0, "err": None if i % 4 else "dns", "s": 0.2}) for i in range(20)))
             r = analyze.run_metrics(d)
             self.assertEqual((r["copies_max"], r["full_max"]), (4, 4))
-            self.assertGreaterEqual(r["full4_s"], 30)
+            self.assertGreaterEqual(r["run4_s"], 30)
             self.assertEqual(r["ready_min"], 2)
             self.assertEqual(r["oom_kills"], 2)
             self.assertEqual(r["victims"][0]["pod"], "kube-system/coredns-1")
