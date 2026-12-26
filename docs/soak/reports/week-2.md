@@ -75,5 +75,7 @@ failed requests in all (INC-007), 7 of them inside it.
    starts with an on-call guide and a test page. Owner: Michele, with Claude.
 4. **Planned changes are not free (H3 refuted):** C4 and C10 failed requests,
    C2 and C5 cost latency. Owner: Claude, in the second soak's fixes.
-5. **vLLM's working set grew 7.42 % per week**, over H4's 5 %. Owner: Claude,
-   tracked per replica in the second soak.
+5. **vLLM's working set grew 7.42 % per week**, over H4's 5 %, so H4 is
+   refuted as written. The chart shows steps at the version changes (7.0 to
+   7.6 GiB at C4), not a slow climb, and 7.6 GiB is close to the 8 GiB limit.
+   Owner: Claude, memory per replica and version in the second soak.
