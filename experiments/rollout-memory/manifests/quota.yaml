@@ -1,0 +1,14 @@
+# Arm Q, the candidate fix (README "Arms"): a ResourceQuota counts a pod
+# until it is gone, terminating pods included (Kubernetes
+# pkg/quota/v1/evaluator/core/pods.go, QuotaV1Pod); the Deployment
+# controller does not (KEP-5882). So the ReplicaSet cannot create a 4th
+# copy while an old one runs its 120 s grace: the create is refused
+# ("exceeded quota") and retried until the old pod is gone.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: model-copies
+  namespace: soak
+spec:
+  hard:
+    requests.memory: __QUOTA__

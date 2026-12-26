@@ -1,0 +1,104 @@
+name: rollout-memory
+
+# Rollout memory on kind (experiments/rollout-memory/README.md), on
+# GitHub-hosted runners: zero cloud cost. One job = one arm, one rollout,
+# a fresh cluster. On every push to a pull request that touches the
+# experiment, a smoke run of each arm checks the mechanics (no verdicts).
+# The measurement, 3 runs of each arm, runs when the pull request is
+# labelled `measure` and on demand; a later push does not re-run it. It
+# measures, it does not gate.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - experiments/rollout-memory/**
+      - .github/workflows/rollout-memory.yml
+  workflow_dispatch:
+    inputs:
+      reps:
+        description: "run numbers, as a JSON list"
+        default: "[1, 2, 3]"
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: ${{ matrix.arm }} run ${{ matrix.rep }}${{ (github.event_name == 'pull_request' && github.event.action != 'labeled') && ' (smoke)' || '' }}
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.action != 'labeled' ||
+      github.event.label.name == 'measure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [A, P, Q, R]
+        rep: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.reps) || (github.event.action == 'labeled' && '[1, 2, 3]') || '[0]') }}
+    env:
+      OUT: ${{ github.workspace }}/out/${{ matrix.arm }}-${{ matrix.rep }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pinned tools (kind, kubectl, cosign by SHA-256; helm from inference-platform-ci)
+        run: |
+          bash experiments/rollout-memory/run.sh tools
+          echo "$PWD/.ci-bin" >> "$GITHUB_PATH"
+      - name: kind node image by digest (anonymous Docker Hub pull, then mirror.gcr.io)
+        run: |
+          . experiments/soak/versions.env
+          img=${KIND_NODE_IMAGE%@*}; dig=${KIND_NODE_IMAGE#*@}
+          for i in 1 2 3; do
+            DOCKER_CONFIG=$(mktemp -d) docker pull -q "$KIND_NODE_IMAGE" && break
+            DOCKER_CONFIG=$(mktemp -d) docker pull -q "mirror.gcr.io/${img%:*}@$dig" && docker tag "mirror.gcr.io/${img%:*}@$dig" "$img" && break
+            sleep $((20 * i))
+          done
+          docker image inspect "$KIND_NODE_IMAGE" --format '{{index .RepoDigests 0}}' 2>/dev/null || docker image inspect "$img" --format '{{.Id}} {{.RepoDigests}}'
+      - name: The VM (one cgroup for every container)
+        run: bash experiments/rollout-memory/run.sh vm
+      - name: kind as the soak, operator v0.24.0, twin, driver
+        run: bash experiments/rollout-memory/run.sh up
+      - name: Steady state, copy size, VM limit
+        run: bash experiments/rollout-memory/run.sh steady ${{ matrix.arm }}
+      - name: Arm ${{ matrix.arm }}
+        run: bash experiments/rollout-memory/run.sh arm ${{ matrix.arm }}
+      - name: The promotion (one rollout)
+        run: bash experiments/rollout-memory/run.sh rollout
+      - name: Collect
+        if: always()
+        run: bash experiments/rollout-memory/run.sh collect
+      - name: This run's numbers
+        if: always()
+        run: python3 -I experiments/rollout-memory/analyze.py "$OUT/analysis" "$OUT" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rollout-memory-${{ matrix.arm }}-${{ matrix.rep }}
+          path: out/
+          retention-days: 30
+
+  results:
+    name: results (all runs, hypotheses)
+    needs: run
+    if: always() && needs.run.result != 'skipped'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rollout-memory-*
+          path: in
+          merge-multiple: true
+      - name: Hypotheses over every run
+        run: python3 -I experiments/rollout-memory/analyze.py results in/*-* | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rollout-memory-results
+          path: results/
+          retention-days: 90
