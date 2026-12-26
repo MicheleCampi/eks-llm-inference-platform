@@ -1,0 +1,39 @@
+# The client (driver.py) on the system worker, as the soak's driver. Its
+# per-request log goes to /data on that kind node, read by run.sh collect.
+# The label admits it through the operator's NetworkPolicy.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: driver
+  namespace: soak
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: driver}
+  template:
+    metadata:
+      labels: {app: driver, inference.michelecampi.dev/client: qwen}
+    spec:
+      nodeSelector: {pool: system}
+      containers:
+        - name: driver
+          image: __LOADGEN_IMAGE__
+          command: ["python3", "-I", "-u", "/code/driver.py"]
+          env:
+            - {name: RATE, value: "__RATE__"}
+            - {name: OUT, value: /data/driver.jsonl}
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: code, mountPath: /code}
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: code
+          configMap: {name: driver-code}
+        - name: data
+          hostPath: {path: /data, type: DirectoryOrCreate}

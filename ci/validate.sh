@@ -33,5 +33,7 @@ echo "neg-account-mask: rejected as expected"
 bash ci/test-cleanup-cni-leftovers.sh
 # Soak report scripts on synthetic data (experiments/soak/report), offline.
 python3 -I -m unittest discover -s experiments/soak/report
+# Rollout-memory analysis on a synthetic run, offline.
+python3 -I -m unittest discover -s experiments/rollout-memory
 bash ci/validate-gitops.sh
 echo "ALL PASS"

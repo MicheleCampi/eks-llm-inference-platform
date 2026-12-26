@@ -1,0 +1,26 @@
+# The soak's VllmService (experiments/soak/promotion.py) with the twin as
+# image: 2 replicas, one per model worker (zoneSpread Required), whole cores
+# Exclusive (Guaranteed QoS), memory request = limit. Not kept: the signed
+# model and its init containers, the 2048-token args; cpu 1 instead of 2 for
+# a 4-core runner. __REV__ changes the pod template, as a promotion does.
+apiVersion: inference.michelecampi.dev/v1alpha1
+kind: VllmService
+metadata:
+  name: qwen
+  namespace: soak
+spec:
+  model: twin
+  image: __TWIN_IMAGE__
+  gpu: 0
+  cpu: "1"
+  cpuPolicy: Exclusive
+  memory: __TWIN_LIMIT__
+  replicas: 2
+  zoneSpread: Required
+  healthPath: /health
+  warmupStrategy: Eager
+  env:
+    - {name: TWIN_MIB, value: "__TWIN_MIB__"}
+    - {name: TWIN_MEM_S, value: "__TWIN_MEM_S__"}
+    - {name: TWIN_READY_S, value: "__TWIN_READY_S__"}
+    - {name: TWIN_REVISION, value: "__REV__"}
