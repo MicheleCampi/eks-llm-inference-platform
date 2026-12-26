@@ -54,6 +54,9 @@ json.dump(d, open(p, "w"))
 EOF
   sudo systemctl restart docker
   wait_for "docker back" 60 docker info
+  # The parent itself, not a node's own cgroup: kind's systemd moves into
+  # <node scope>/init.scope, so a node's /proc/PID/cgroup is two levels down.
+  echo "/sys/fs/cgroup/${parent#/}" > "$OUT/vm-cgroup"
   say "docker cgroup driver $drv, parent $parent; host $(nproc) cpus, $(awk '/MemTotal/ {printf "%.1f GiB", $2/1048576}' /proc/meminfo), swap $(awk '/SwapTotal/ {printf "%.1f GiB", $2/1048576}' /proc/meminfo); kernel $(uname -r)"
   ;;
 up)
@@ -70,10 +73,13 @@ nodes:
     labels: {pool: model, topology.kubernetes.io/zone: zone-b}
 EOF
   kind create cluster --name "$CLUSTER" --image "$KIND_NODE_IMAGE" --config "$OUT/kind.yaml" --wait 180s >>"$LOG" 2>&1
-  pid=$(docker inspect -f '{{.State.Pid}}' "$CLUSTER-control-plane")
-  rel=$(sed -n 's/^0:://p' "/proc/$pid/cgroup")
-  echo "/sys/fs/cgroup$(dirname "$rel")" > "$OUT/vm-cgroup"
-  say "VM cgroup $(vm_dir); nodes in it: $(ls "$(vm_dir)" | grep -c -E '^(docker-)?[0-9a-f]{12,}')"
+  vm=$(vm_dir); n_in=0
+  for n in $(kind get nodes --name "$CLUSTER"); do
+    pid=$(docker inspect -f '{{.State.Pid}}' "$n")
+    case "$(sed -n 's/^0:://p' "/proc/$pid/cgroup")" in "${vm#/sys/fs/cgroup}"/*) n_in=$((n_in + 1)) ;; esac
+  done
+  say "VM cgroup $(vm_dir); kind nodes in it: $n_in of 4"
+  [ "$n_in" = 4 ] || { say "the kind nodes are not all in the VM cgroup"; exit 1; }
   # Operator: the chart its release signed, verified before install (as the soak).
   id="^https://github\.com/MicheleCampi/vllm-coldstart-operator/\.github/workflows/release-image\.yml@refs/tags/v${VCSO_CHART_VERSION//./\\.}\$"
   cosign verify --certificate-identity-regexp "$id" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
