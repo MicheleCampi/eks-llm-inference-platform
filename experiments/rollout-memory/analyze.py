@@ -15,6 +15,14 @@ OOM_LINE = re.compile(r"oom-kill:constraint=(\w+),.*?task_memcg=(\S*?),task=([^,
 POD_UID = re.compile(r"pod([0-9a-f]{8}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{12})")
 
 
+def load(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
 def jsonl(path):
     if not os.path.exists(path):
         return []
@@ -80,11 +88,7 @@ def run_metrics(run):
             r = sum(1 for q in pods if q["ready"] and not q["deleting"])
             ready_min = r if ready_min is None else min(ready_min, r)
         last_t = s["t"]
-    pods_end = {}
-    try:
-        pods_end = json.load(open(os.path.join(run, "pods.json")))
-    except (OSError, ValueError):
-        pass
+    pods_end = load(os.path.join(run, "pods.json"), {})
     for q in pods_end.get("items", []):
         uid_names.setdefault(q["metadata"]["uid"], q["metadata"]["namespace"] + "/" + q["metadata"]["name"])
     kernel = text(os.path.join(run, "kernel.txt")) or text(os.path.join(run, "dmesg.txt"))
@@ -98,11 +102,7 @@ def run_metrics(run):
             errs[r["err"]] = errs.get(r["err"], 0) + 1
     nodes_end = {q["spec"].get("nodeName") for q in pods_end.get("items", [])
                  if q["metadata"].get("labels", {}).get("app") == "qwen"}
-    vs = {}
-    try:
-        vs = json.load(open(os.path.join(run, "vllmservice.json")))
-    except (OSError, ValueError):
-        pass
+    vs = load(os.path.join(run, "vllmservice.json"), {})
     return {
         "run": os.path.basename(os.path.normpath(run)), "arm": text(os.path.join(run, "arm"), "?"),
         "sizes": json.loads(text(os.path.join(run, "sizes.json"), "{}") or "{}"),
@@ -157,7 +157,9 @@ if __name__ == "__main__":
     runs = [run_metrics(d) for d in dirs]
     h, med = verdicts(runs)
     os.makedirs(out, exist_ok=True)
-    json.dump({"runs": runs, "hypotheses": h, "median_rollout_s": med}, open(os.path.join(out, "results.json"), "w"), indent=1)
+    with open(os.path.join(out, "results.json"), "w") as f:
+        json.dump({"runs": runs, "hypotheses": h, "median_rollout_s": med}, f, indent=1)
     md = markdown(runs, h, med)
-    open(os.path.join(out, "results.md"), "w").write(md)
+    with open(os.path.join(out, "results.md"), "w") as f:
+        f.write(md)
     print(md)

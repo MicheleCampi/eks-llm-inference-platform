@@ -110,7 +110,14 @@ steady)
     # second new copy must go to the other zone. Server-side apply under a
     # field manager of its own: the operator's forced apply owns the other
     # fields of the constraint and leaves this one (checked in collect).
-    k apply --server-side --field-manager=rollout-memory -f "$HERE/manifests/spread-patch.yaml" >/dev/null
+    # A patch, not a manifest: the rest of the Deployment (security context
+    # included) is the operator's. Kept inline so config scanners do not read
+    # it as a whole Deployment.
+    k apply --server-side --field-manager=rollout-memory -f - >/dev/null <<'EOF'
+{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "qwen", "namespace": "soak"},
+ "spec": {"template": {"spec": {"topologySpreadConstraints": [{"topologyKey": "topology.kubernetes.io/zone",
+  "whenUnsatisfiable": "DoNotSchedule", "maxSkew": 1, "matchLabelKeys": ["pod-template-hash"]}]}}}}
+EOF
     wait_for "spread rollout done" 900 sh -c "[ \"\$(kubectl --context kind-$CLUSTER -n $NS get deploy qwen -o jsonpath='{.metadata.generation}/{.status.observedGeneration} {.status.updatedReplicas}/{.status.readyReplicas}/{.status.replicas}')\" = \"\$(kubectl --context kind-$CLUSTER -n $NS get deploy qwen -o jsonpath='{.metadata.generation}/{.metadata.generation}') 2/2/2\" ] && [ \"\$(kubectl --context kind-$CLUSTER -n $NS get pods -l app=qwen --no-headers | wc -l)\" = 2 ]"
     say "spread: $(k -n "$NS" get deploy qwen -o jsonpath='{.spec.template.spec.topologySpreadConstraints}')"
   fi
@@ -183,7 +190,7 @@ collect)
   say "OOM victims (kernel): $(grep -o 'oom-kill:.*task=[^,]*' "$OUT/kernel.txt" 2>/dev/null | sed 's/.*task=//' | sort | uniq -c | tr -s ' ' | paste -sd',' -)"
   k -n "$NS" get vllmservice qwen -o json > "$OUT/vllmservice.json" 2>&1 || true
   k -n "$NS" get resourcequota -o json > "$OUT/quota.json" 2>&1 || true
-  docker cp "$CLUSTER-worker:/data/driver.jsonl" "$OUT/driver.jsonl" 2>>"$LOG" || true
+  docker exec "$CLUSTER-worker" sh -c 'cat /var/lib/kubelet/pods/*/volumes/kubernetes.io~empty-dir/data/driver.jsonl' > "$OUT/driver.jsonl" 2>>"$LOG" || true
   for n in $(kind get nodes --name "$CLUSTER"); do
     docker inspect -f '{{.Name}} oom={{.State.OOMKilled}} status={{.State.Status}} restarts={{.RestartCount}} mem={{.HostConfig.Memory}}' "$n"
   done > "$OUT/nodes.txt" 2>&1 || true

@@ -1,5 +1,6 @@
 # The client (driver.py) on the system worker, as the soak's driver. Its
-# per-request log goes to /data on that kind node, read by run.sh collect.
+# per-request log goes to an emptyDir on that kind node (it outlives a
+# container restart), read by run.sh collect.
 # The label admits it through the operator's NetworkPolicy.
 apiVersion: apps/v1
 kind: Deployment
@@ -16,6 +17,11 @@ spec:
       labels: {app: driver, inference.michelecampi.dev/client: qwen}
     spec:
       nodeSelector: {pool: system}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: driver
           image: __LOADGEN_IMAGE__
@@ -28,6 +34,7 @@ spec:
             limits: {memory: 256Mi}
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: code, mountPath: /code}
@@ -36,4 +43,4 @@ spec:
         - name: code
           configMap: {name: driver-code}
         - name: data
-          hostPath: {path: /data, type: DirectoryOrCreate}
+          emptyDir: {sizeLimit: 256Mi}

@@ -211,7 +211,7 @@ objects.
      (`zoneSpread: Required`), so this is a defect of the candidate, found
      before measuring. **New arm R** = arm Q plus `matchLabelKeys:
      [pod-template-hash]` on the operator's spread constraint
-     (`manifests/spread-patch.yaml`, server-side apply under its own field
+     (inline in `run.sh steady`, server-side apply under its own field
      manager, before the steady state): the spread then counts only pods of
      the incoming pod's revision, so the second new copy must go to the zone
      the first one is not in. Not standard, said here: a field patched into
